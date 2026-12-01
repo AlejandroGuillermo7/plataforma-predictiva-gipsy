@@ -21,8 +21,13 @@
     {% set ep = request.endpoint %}
     <nav class="side-nav">
       <a href="{{ url_for('views.panel') }}" class="nav-link {{ 'activo' if ep == 'views.panel' }}">Panel</a>
+      <a href="{{ url_for('views.notificaciones') }}" class="nav-link {{ 'activo' if ep == 'views.notificaciones' }}">Notificaciones{% if avisos_sin_leer %}<span class="nav-count">{{ avisos_sin_leer }}</span>{% endif %}</a>
       {% if rol == 'Gerente' %}
         <a href="{{ url_for('views.predicciones') }}" class="nav-link {{ 'activo' if ep == 'views.predicciones' }}">Predicciones</a>
+        <a href="{{ url_for('views.lotes') }}" class="nav-link {{ 'activo' if ep in ('views.lotes', 'views.lote') }}">Lotes de compra</a>
+        <a href="{{ url_for('views.pagos') }}" class="nav-link {{ 'activo' if ep == 'views.pagos' }}">Pagos a proveedores</a>
+        <a href="{{ url_for('views.precios') }}" class="nav-link {{ 'activo' if ep == 'views.precios' }}">Precios y ganancias</a>
+        <a href="{{ url_for('views.reportes') }}" class="nav-link {{ 'activo' if ep == 'views.reportes' }}">Reportes</a>
       {% endif %}
       <a href="{{ url_for('views.inventario') }}" class="nav-link {{ 'activo' if ep == 'views.inventario' }}">Inventario</a>
       {% if rol in ('Vendedor', 'Gerente') %}

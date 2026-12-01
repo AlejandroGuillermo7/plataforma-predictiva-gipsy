@@ -97,7 +97,8 @@ def guardar(validos: pd.DataFrame, rechazados: pd.DataFrame, nombre: str, id_usu
         venta = Venta(fecha=fila.fecha.to_pydatetime(), total=fila.precio * fila.cantidad,
                       origen="Historico", id_usuario=id_usuario, id_importacion=imp.id_importacion)
         venta.detalles.append(DetalleVenta(id_variante=variante.id_variante,
-                                           cantidad=fila.cantidad, precio_unitario=fila.precio))
+                                           cantidad=fila.cantidad, precio_unitario=fila.precio,
+                                           costo_unitario=variante.costo))
         db.session.add(venta)
 
     db.session.commit()

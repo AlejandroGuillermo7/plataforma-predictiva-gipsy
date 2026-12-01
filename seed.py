@@ -8,15 +8,20 @@ se carga desde la pantalla "Importar historial".
 Uso:
     python seed.py            # crea las tablas y los datos de ejemplo (borra lo anterior)
     python seed.py --vacio    # solo crea las tablas, catálogos y usuarios
+
+Con XAMPP: definir DATABASE_URL (ver xampp_crear_bd.bat); la base gipsy_db
+se crea sola si no existe.
 """
 
 import random
 import sys
 from datetime import date, datetime, timedelta
 
-from app import create_app, db
-from app.models import (Categoria, Color, DetalleVenta, Importacion, Producto,
-                        Proveedor, Rol, Talla, Usuario, Variante, Venta)
+from decimal import Decimal
+
+from app import asegurar_base_mysql, create_app, db
+from app.models import (Categoria, Color, Compra, DetalleCompra, DetalleVenta, Importacion,
+                        PagoProveedor, Producto, Proveedor, Rol, Talla, Usuario, Variante, Venta)
 from app.modulo_predictivo import generar_predicciones
 
 USUARIOS = [  # nombre, usuario, contraseña, rol
@@ -35,6 +40,8 @@ PRODUCTOS = [
     ("P-03", "Pantalón de vestir", "Pantalón", "Todo el año", ["Beige", "Negro"], 380),
     ("S-08", "Suéter tejido", "Suéter", "Otoño-Invierno", ["Gris", "Vino"], 420),
 ]
+# Proporción del precio que cuesta comprar cada modelo (para que la ganancia varíe)
+COSTO = {"B-12": 0.48, "B-20": 0.55, "F-05": 0.52, "V-07": 0.58, "V-15": 0.45, "P-03": 0.60, "S-08": 0.50}
 TALLAS = ["CH", "M", "G", "XG"]
 PESO_TALLA = {"CH": 0.8, "M": 1.3, "G": 1.0, "XG": 0.4}
 
@@ -57,7 +64,8 @@ def crear_catalogos():
         db.session.add(u)
     db.session.add_all([Talla(nombre=t) for t in TALLAS])
     db.session.add_all([Categoria(nombre=c) for c in ("Blusa", "Falda", "Vestido", "Pantalón", "Suéter", "Sin categoría")])
-    db.session.add(Proveedor(nombre="Proveedor de ejemplo", ciudad="Ciudad de México"))
+    db.session.add(Proveedor(nombre="Proveedor de ejemplo", telefono="5550000000", ciudad="Ciudad de México"))
+    db.session.add(Proveedor(nombre="Textiles de ejemplo Oaxaca", telefono="9510000000", ciudad="Oaxaca"))
     db.session.commit()
 
 
@@ -73,7 +81,7 @@ def crear_productos(rng: random.Random):
             db.session.add(color)
             for t in TALLAS:
                 v = Variante(producto=p, talla=tallas[t], color=color, precio_venta=precio,
-                             costo=round(precio * 0.5, 2), stock=rng.randint(2, 14))
+                             costo=round(precio * COSTO[modelo], 2), stock=rng.randint(2, 14))
                 db.session.add(v)
                 variantes.append((v, temporada, PESO_TALLA[t]))
     db.session.commit()
@@ -108,7 +116,8 @@ def crear_ventas(variantes, rng: random.Random):
                               origen="Historico" if historica else "Sistema",
                               id_usuario=(admin if historica else vendedor).id_usuario,
                               id_importacion=imp.id_importacion if historica else None)
-                venta.detalles.append(DetalleVenta(variante=v, cantidad=cantidad, precio_unitario=v.precio_venta))
+                venta.detalles.append(DetalleVenta(variante=v, cantidad=cantidad, precio_unitario=v.precio_venta,
+                                                   costo_unitario=v.costo))
                 db.session.add(venta)
                 total_ventas += 1
                 cargadas += historica
@@ -118,8 +127,47 @@ def crear_ventas(variantes, rng: random.Random):
     return total_ventas
 
 
+def crear_lotes(rng: random.Random, prioridad=()):
+    """Tres lotes de ejemplo: uno pagado, uno recibido con abono y uno en camino."""
+    gerente = Usuario.query.filter_by(usuario="gerente").one()
+    prov1, prov2 = Proveedor.query.order_by(Proveedor.id_proveedor).all()[:2]
+    variantes = Variante.query.order_by(Variante.id_variante).all()
+    hoy = date.today()
+    planes = [  # referencia, proveedor, días atrás del pedido, días para llegar, estado
+        ("Paquete de temporada CDMX", prov1, 55, 4, "Pagado"),
+        ("Lote reposición Oaxaca", prov2, 14, 3, "Recibido"),
+        ("Paquete fin de año CDMX", prov1, 2, None, "Pendiente"),
+    ]
+    for referencia, prov, atras, llegada, estado in planes:
+        lote = Compra(referencia=referencia, fecha=hoy - timedelta(days=atras), estado=estado,
+                      id_proveedor=prov.id_proveedor, id_usuario=gerente.id_usuario, total=0,
+                      fecha_recepcion=hoy - timedelta(days=atras - llegada) if llegada else None)
+        elegidas = rng.sample(variantes, 6)
+        if estado == "Pendiente" and prioridad:  # el lote en camino trae prendas que el modelo pidió
+            ids = list(prioridad)[:3]
+            elegidas = [v for v in variantes if v.id_variante in ids] + \
+                       [v for v in elegidas if v.id_variante not in ids][:6 - len(ids)]
+        for v in elegidas:
+            lote.detalles.append(DetalleCompra(variante=v, cantidad=rng.randint(3, 8), costo_unitario=v.costo))
+        lote.total = sum(d.costo_unitario * d.cantidad for d in lote.detalles)
+        if estado == "Pagado":
+            mitad = (lote.total / 2).quantize(Decimal("0.01"))
+            lote.pagos += [PagoProveedor(fecha=lote.fecha_recepcion, monto=mitad, metodo="Transferencia",
+                                         referencia="SPEI 001", id_usuario=gerente.id_usuario),
+                           PagoProveedor(fecha=lote.fecha_recepcion + timedelta(days=15), monto=lote.total - mitad,
+                                         metodo="Efectivo", referencia="Recibo 17", id_usuario=gerente.id_usuario)]
+        elif estado == "Recibido":
+            lote.pagos.append(PagoProveedor(fecha=lote.fecha_recepcion, monto=(lote.total * Decimal("0.4")).quantize(Decimal("0.01")),
+                                            metodo="Efectivo", referencia="Anticipo", id_usuario=gerente.id_usuario))
+        db.session.add(lote)
+    db.session.commit()
+
+
 def main():
+    url = create_app().config["SQLALCHEMY_DATABASE_URI"]
+    asegurar_base_mysql(url)
     app = create_app()
+    print("Base de datos:", url.split("@")[-1] if "@" in url else url)
     with app.app_context():
         db.drop_all()
         db.create_all()
@@ -134,6 +182,17 @@ def main():
         r = generar_predicciones(db.engine)
         print(f"Predicciones de {r['periodo']}: {r['algoritmo']} (MAE {r['mae']} piezas), "
               f"comparación: {r['errores']}")
+        from app import notificaciones
+        from app.views import notificar_predicciones, predicciones_actuales
+        crear_lotes(rng, [f["variante"].id_variante for f in predicciones_actuales()[1] if f["sugerido"] > 0])
+        notificar_predicciones()
+        notificaciones.revisar_stock(Variante.query.all())
+        db.session.commit()
+        print("Lotes, pagos y notificaciones de ejemplo creados.")
+        from app.vistas_sql import crear_vistas
+        n = crear_vistas(db.engine)
+        if n:
+            print(f"{n} vistas creadas (v_saldo_lotes, v_stock_bajo, v_ganancia_prenda...).")
     print("Listo. Usuarios: admin/admin123, gerente/gerente123, vendedor/vendedor123")
 
 

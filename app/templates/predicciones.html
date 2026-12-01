@@ -10,6 +10,7 @@
     <form method="post" action="{{ url_for('views.actualizar_predicciones') }}">
       <button type="submit">Actualizar predicciones</button>
     </form>
+    {% if filas %}<a class="card-link" href="{{ url_for('views.lotes', sugeridas=1) }}">Pedir lote con lo sugerido</a>{% endif %}
   </div>
 </div>
 
@@ -37,11 +38,30 @@
   {% endif %}
 </div>
 
+{% if avisos_pred %}
+<div class="panel-card">
+  <div class="panel-head">
+    <h2>Notificaciones de la predicción</h2>
+    <a class="card-link" href="{{ url_for('views.notificaciones') }}">Ver todas</a>
+  </div>
+  <ul class="noti-list">
+    {% for n in avisos_pred %}
+    <li class="noti-item {{ 'nueva' if not n.leida }}">
+      <span class="badge alert">{{ n.tipo }}</span>
+      <div><p>{{ n.mensaje }}</p></div>
+      <span class="noti-fecha">{{ n.fecha.strftime('%d/%m/%Y %H:%M') }}</span>
+    </li>
+    {% endfor %}
+  </ul>
+</div>
+{% endif %}
+
 {% if filas %}
 <div class="panel-card">
   <div class="panel-head">
     <h2>Recomendaciones ({{ filas | selectattr('alerta') | list | length }} con riesgo de desabasto)</h2>
   </div>
+  <p class="kpi-meta">Sugerido = venta estimada − stock en tienda − piezas en camino (lotes pendientes).</p>
 
   <div class="table-wrap">
     <table class="data-table">
@@ -50,6 +70,7 @@
           <th>Prenda</th>
           <th>Categoría</th>
           <th class="cell-right">Stock</th>
+          <th class="cell-right">En camino</th>
           <th class="cell-right">Venta estimada</th>
           <th class="cell-right">Sugerido</th>
           <th>Estado</th>
@@ -61,6 +82,7 @@
           <td>{{ f.variante.etiqueta }}</td>
           <td>{{ f.variante.producto.categoria.nombre }}</td>
           <td class="cell-right">{{ f.stock }}</td>
+          <td class="cell-right">{{ f.en_camino or '' }}</td>
           <td class="cell-right">{{ f.estimado }}</td>
           <td class="cell-right">{% if f.sugerido %}<strong>{{ f.sugerido }}</strong>{% else %}0{% endif %}</td>
           <td>{% if f.alerta %}<span class="badge alert">Desabasto</span>{% else %}<span class="badge ok">Suficiente</span>{% endif %}</td>

@@ -1,0 +1,47 @@
+{% extends "base.html" %}
+{% block titulo %}Precios y ganancias{% endblock %}
+{% block contenido %}
+<div class="page-top">
+  <div>
+    <h1 class="page-title">Precios y ganancias</h1>
+    <p class="page-subtitle">Precio de compra y de venta de cada prenda, con su ganancia por pieza. El stock mínimo define cuándo se avisa de stock bajo.</p>
+  </div>
+</div>
+
+{% set valor_stock = namespace(costo=0, venta=0) %}
+{% for v in variantes %}{% set valor_stock.costo = valor_stock.costo + v.costo * v.stock %}{% set valor_stock.venta = valor_stock.venta + v.precio_venta * v.stock %}{% endfor %}
+<div class="kpi-grid">
+  <div class="kpi-card"><div class="kpi-label">Inventario a precio de compra</div><div class="kpi-value">{{ valor_stock.costo | dinero }}</div><div class="kpi-meta">Lo que costó lo que hay en tienda</div></div>
+  <div class="kpi-card"><div class="kpi-label">Inventario a precio de venta</div><div class="kpi-value">{{ valor_stock.venta | dinero }}</div><div class="kpi-meta">Si se vende todo</div></div>
+  <div class="kpi-card"><div class="kpi-label">Ganancia potencial</div><div class="kpi-value">{{ (valor_stock.venta - valor_stock.costo) | dinero }}</div><div class="kpi-meta">Venta − compra del stock actual</div></div>
+</div>
+
+<div class="panel-card">
+  <div class="panel-head">
+    <h2>{{ variantes | length }} prendas</h2>
+    <form method="get" class="inline-form">
+      <label class="field">Modelo<input name="modelo" value="{{ modelo }}" placeholder="Ej. V-15"></label>
+      <button type="submit" class="secondary">Filtrar</button>
+    </form>
+  </div>
+  <div class="table-wrap">
+    <table class="data-table">
+      <thead><tr><th>Prenda</th><th class="cell-right">Stock</th><th class="cell-right">Precio de compra</th><th class="cell-right">Precio de venta</th><th class="cell-right">Ganancia c/u</th><th class="cell-right">Margen</th><th class="cell-right">Stock mínimo</th><th></th></tr></thead>
+      <tbody>
+        {% for v in variantes %}
+        <tr class="{{ 'risk' if v.stock_bajo }}">
+          <td>{{ v.etiqueta }}</td>
+          <td class="cell-right">{{ v.stock }}</td>
+          <td class="cell-right"><input form="f{{ v.id_variante }}" class="cell-input" name="costo" type="number" step="0.01" min="0.01" value="{{ v.costo }}"></td>
+          <td class="cell-right"><input form="f{{ v.id_variante }}" class="cell-input" name="precio" type="number" step="0.01" min="0.01" value="{{ v.precio_venta }}"></td>
+          <td class="cell-right {{ 'ganancia-pos' if v.ganancia > 0 else 'ganancia-neg' }}">{{ v.ganancia | dinero }}</td>
+          <td class="cell-right">{{ '%.0f' % v.margen }} %</td>
+          <td class="cell-right"><input form="f{{ v.id_variante }}" class="cell-input corto" name="stock_minimo" type="number" min="0" value="{{ v.stock_minimo }}"></td>
+          <td><form id="f{{ v.id_variante }}" method="post" action="{{ url_for('views.actualizar_precio', id_variante=v.id_variante, modelo=modelo) }}"><button type="submit" class="small">Guardar</button></form></td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+{% endblock %}

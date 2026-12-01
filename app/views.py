@@ -1,40 +1,85 @@
 """
-Vistas de la plataforma: panel, inventario, ventas, usuarios,
-importación del historial y predicciones.
+Vistas de la plataforma: panel, inventario, ventas, usuarios, importación
+del historial, predicciones, lotes de compra, pagos a proveedores, precios y
+ganancias, notificaciones y reportes.
 """
 
 from datetime import date, datetime, timedelta
 from decimal import Decimal
 
-from flask import Blueprint, flash, redirect, render_template, request, url_for
+from flask import Blueprint, Response, flash, redirect, render_template, request, url_for
 from flask_login import current_user, login_required
 from sqlalchemy import func
 
 from . import db, importador, modulo_predictivo
+from . import notificaciones as avisos
+from . import reportes as reportes_mod
 from .auth import requiere_rol
-from .models import (Categoria, Color, DetalleVenta, Importacion, Prediccion,
-                     Producto, Rol, Talla, Usuario, Variante, Venta)
+from .models import (Categoria, Color, Compra, DetalleCompra, DetalleVenta, Importacion,
+                     Notificacion, PagoProveedor, Prediccion, Producto, Proveedor, Rol, Talla, Usuario,
+                     Variante, Venta)
 
 bp = Blueprint("views", __name__)
 
 DIAS_BAJA_ROTACION = 60
 
 
+# ----------------------------------------------------- notificaciones forzosas
+LIBRES = {"views.notificaciones", "views.marcar_notificaciones", "auth.logout", "auth.login", "static"}
+
+
+@bp.before_app_request
+def forzar_notificaciones():
+    """Si el usuario tiene avisos sin leer, debe verlos antes de usar cualquier otra pantalla."""
+    if (request.method == "GET" and current_user.is_authenticated
+            and request.endpoint not in LIBRES and avisos.contar_pendientes(current_user)):
+        return redirect(url_for("views.notificaciones", siguiente=request.full_path.rstrip("?")))
+
+
+@bp.app_errorhandler(403)
+def sin_permiso(_error):
+    """Pantalla amable cuando un rol entra a una sección que no le corresponde."""
+    if current_user.is_authenticated:
+        return render_template("sin_permiso.html"), 403
+    return "Sin permiso", 403
+
+
+@bp.app_context_processor
+def datos_menu():
+    if current_user.is_authenticated:
+        return {"avisos_sin_leer": avisos.contar_pendientes(current_user)}
+    return {}
+
+
 # ----------------------------------------------------------------- consultas
+def piezas_en_camino() -> dict:
+    """Piezas pedidas en lotes pendientes de recibir, por variante."""
+    return dict(db.session.query(DetalleCompra.id_variante, func.sum(DetalleCompra.cantidad))
+                .join(Compra).filter(Compra.estado == "Pendiente")
+                .group_by(DetalleCompra.id_variante).all())
+
+
 def predicciones_actuales():
-    """Predicciones del periodo más reciente, con stock y cantidad sugerida."""
+    """Predicciones del periodo más reciente.
+
+    La cantidad sugerida ya descuenta el stock de la tienda y lo que viene en
+    lotes pendientes: sugerido = venta estimada - stock - en camino.
+    """
     ultimo = db.session.query(func.max(Prediccion.periodo_inicio)).scalar()
     if ultimo is None:
         return None, []
+    camino = piezas_en_camino()
     filas = []
     for p in Prediccion.query.filter_by(periodo_inicio=ultimo).all():
         v = p.variante
+        en_camino = int(camino.get(v.id_variante, 0))
         filas.append({
             "variante": v,
             "stock": v.stock,
+            "en_camino": en_camino,
             "estimado": p.cantidad_estimada,
-            "sugerido": max(p.cantidad_estimada - v.stock, 0),
-            "alerta": v.stock < p.cantidad_estimada,
+            "sugerido": max(p.cantidad_estimada - v.stock - en_camino, 0),
+            "alerta": v.stock + en_camino < p.cantidad_estimada,
             "pred": p,
         })
     filas.sort(key=lambda f: (-f["sugerido"], -f["estimado"]))
@@ -74,8 +119,10 @@ def panel():
     periodo, preds = predicciones_actuales()
     alertas = [f for f in preds if f["alerta"]]
     rezagadas = baja_rotacion()
+    stock_bajo = (Variante.query.filter(Variante.stock <= Variante.stock_minimo)
+                  .order_by(Variante.stock).all())
     return render_template("panel.html", ventas_hoy=ventas_hoy, alertas=alertas,
-                           rezagadas=rezagadas, periodo=periodo)
+                           rezagadas=rezagadas, periodo=periodo, stock_bajo=stock_bajo)
 
 
 # ---------------------------------------------------------------- inventario
@@ -104,15 +151,23 @@ def inventario():
 @bp.route("/inventario/nuevo", methods=["POST"])
 @requiere_rol("Administrador")
 def nuevo_producto():
-    """Alta de producto y variante (HU02). Si la variante ya existe, suma el stock."""
+    """Alta de producto y variante (HU02).
+
+    La prenda nace con stock 0: la mercancía solo entra al inventario al recibir
+    un lote de compra (control de pedidos obligatorio).
+    """
     f = request.form
     try:
         modelo = f["modelo"].strip().upper()
-        precio, costo, stock = Decimal(f["precio"]), Decimal(f["costo"]), int(f["stock"])
-        if not modelo or precio <= 0 or costo < 0 or stock < 0:
+        precio, costo = Decimal(f["precio"]), Decimal(f["costo"])
+        minimo = int(f.get("stock_minimo") or 3)
+        if not modelo or precio <= 0 or costo < 0 or minimo < 0:
             raise ValueError
     except (KeyError, ValueError, ArithmeticError):
-        flash("Revisa los datos del producto: modelo, precio, costo y stock son obligatorios.", "error")
+        flash("Revisa los datos del producto: modelo, precio y costo son obligatorios.", "error")
+        return redirect(url_for("views.inventario"))
+    if precio <= costo:
+        flash("El precio de venta debe ser mayor al costo de compra.", "error")
         return redirect(url_for("views.inventario"))
 
     producto = Producto.query.filter_by(modelo=modelo).first()
@@ -129,14 +184,15 @@ def nuevo_producto():
     variante = Variante.query.filter_by(id_producto=producto.id_producto, id_talla=int(f["talla"]),
                                         id_color=color.id_color).first()
     if variante:
-        variante.stock += stock
-        flash(f"La variante {variante.etiqueta} ya existía: se sumaron {stock} piezas.", "ok")
-    else:
-        variante = Variante(id_producto=producto.id_producto, id_talla=int(f["talla"]),
-                            id_color=color.id_color, precio_venta=precio, costo=costo, stock=stock)
-        db.session.add(variante)
-        flash(f"Producto {modelo} registrado.", "ok")
+        db.session.rollback()
+        flash(f"La variante {variante.etiqueta} ya existe. Para surtirla registra un lote.", "error")
+        return redirect(url_for("views.inventario"))
+    variante = Variante(id_producto=producto.id_producto, id_talla=int(f["talla"]),
+                        id_color=color.id_color, precio_venta=precio, costo=costo, stock=0,
+                        stock_minimo=minimo)
+    db.session.add(variante)
     db.session.commit()
+    flash(f"Producto {modelo} registrado con stock 0. El gerente lo surte desde Lotes.", "ok")
     return redirect(url_for("views.inventario"))
 
 
@@ -174,10 +230,11 @@ def nueva_venta():
             return redirect(url_for("views.ventas"))
         v.stock -= cant
         venta.detalles.append(DetalleVenta(id_variante=id_var, cantidad=cant,
-                                           precio_unitario=v.precio_venta))
+                                           precio_unitario=v.precio_venta, costo_unitario=v.costo))
         total += v.precio_venta * cant
     venta.total = total
     db.session.add(venta)
+    avisos.revisar_stock(db.session.get(Variante, i) for i in piezas)
     db.session.commit()
     flash(f"Venta registrada por ${total:,.2f}.", "ok")
     return redirect(url_for("views.ventas"))
@@ -263,7 +320,10 @@ def importar():
 def predicciones():
     """Pantalla 3: predicciones, alertas de desabasto y baja rotación (HU06, HU07, HU08)."""
     periodo, filas = predicciones_actuales()
-    return render_template("predicciones.html", periodo=periodo, filas=filas,
+    avisos_pred = (Notificacion.query.filter(Notificacion.id_usuario == current_user.id_usuario,
+                                             Notificacion.tipo.in_((avisos.PREDICCION, avisos.DESABASTO)))
+                   .order_by(Notificacion.fecha.desc(), Notificacion.id_notificacion).limit(8).all())
+    return render_template("predicciones.html", periodo=periodo, filas=filas, avisos_pred=avisos_pred,
                            rezagadas=baja_rotacion(), dias=DIAS_BAJA_ROTACION)
 
 
@@ -273,8 +333,289 @@ def actualizar_predicciones():
     """Entrena el modelo con el historial actual y regenera las predicciones (HU13)."""
     try:
         r = modulo_predictivo.generar_predicciones(db.engine)
+        notificar_predicciones()
+        db.session.commit()
         flash(f"Predicciones de {r['periodo']} generadas con {r['algoritmo']} "
               f"(MAE {r['mae']} piezas) para {r['predicciones']} variantes.", "ok")
     except ValueError as error:
         flash(str(error), "error")
     return redirect(url_for("views.predicciones"))
+
+
+def notificar_predicciones() -> None:
+    """Avisos al generar predicciones: un resumen y uno por prenda con desabasto previsto."""
+    periodo, filas = predicciones_actuales()
+    if not filas:
+        return
+    riesgo = [f for f in filas if f["alerta"]]
+    piezas = sum(f["sugerido"] for f in riesgo)
+    avisos.notificar(("Gerente",), avisos.PREDICCION,
+                     f"Predicciones de {periodo:%m/%Y} listas: {len(riesgo)} prendas con riesgo de "
+                     f"desabasto; se sugiere comprar {piezas} piezas.", "/predicciones")
+    for f in riesgo[:10]:
+        avisos.notificar(("Gerente",), avisos.DESABASTO,
+                         f"{f['variante'].etiqueta}: se estiman {f['estimado']} ventas y hay "
+                         f"{f['stock']} en tienda + {f['en_camino']} en camino. Comprar {f['sugerido']}.",
+                         "/lotes?sugeridas=1", f["variante"].id_variante)
+
+
+# ------------------------------------------------------------ notificaciones
+@bp.route("/notificaciones")
+@login_required
+def notificaciones():
+    """Avisos del usuario. Mientras haya sin leer, el sistema lo trae aquí."""
+    sin_leer = avisos.pendientes(current_user)
+    leidas = (Notificacion.query.filter_by(id_usuario=current_user.id_usuario, leida=True)
+              .order_by(Notificacion.fecha.desc()).limit(20).all())
+    return render_template("notificaciones.html", sin_leer=sin_leer, leidas=leidas,
+                           siguiente=request.args.get("siguiente", ""))
+
+
+@bp.route("/notificaciones/leidas", methods=["POST"])
+@login_required
+def marcar_notificaciones():
+    n = avisos.marcar_leidas(current_user)
+    db.session.commit()
+    if n:
+        flash(f"{n} notificaciones marcadas como leídas.", "ok")
+    siguiente = request.form.get("siguiente", "")
+    if not siguiente.startswith("/") or siguiente.startswith("//") or siguiente.startswith("/notificaciones"):
+        siguiente = url_for("views.panel")
+    return redirect(siguiente)
+
+
+# --------------------------------------------------------------------- lotes
+def _renglones_formulario(f):
+    renglones = {}
+    for id_var, cant, costo in zip(f.getlist("variante"), f.getlist("cantidad"), f.getlist("costo")):
+        try:
+            if id_var and int(cant) > 0 and Decimal(costo) > 0:
+                renglones[int(id_var)] = (int(cant), Decimal(costo))
+        except (ValueError, ArithmeticError):
+            pass
+    return renglones
+
+
+@bp.route("/lotes", methods=["GET", "POST"])
+@requiere_rol("Gerente")
+def lotes():
+    """Pedidos de mercancía por lote o paquete (control de pedidos obligatorio).
+
+    Al guardar, el lote queda Pendiente (en camino): todavía no suma al stock,
+    pero la predicción ya lo toma en cuenta. Con ?sugeridas=1 el formulario se
+    llena con las cantidades que recomienda el modelo.
+    """
+    if request.method == "POST":
+        f = request.form
+        nombre_prov = f.get("proveedor_nuevo", "").strip()
+        if nombre_prov:
+            proveedor = Proveedor(nombre=nombre_prov, telefono=f.get("telefono", "").strip() or None)
+            db.session.add(proveedor)
+            db.session.flush()
+        else:
+            proveedor = db.session.get(Proveedor, int(f.get("proveedor") or 0))
+        renglones = _renglones_formulario(f)
+        if proveedor is None or not renglones:
+            db.session.rollback()
+            flash("Elige un proveedor y al menos una prenda con cantidad y costo.", "error")
+            return redirect(url_for("views.lotes"))
+
+        referencia = f.get("referencia", "").strip() or f"Lote {date.today():%d/%m/%Y}"
+        lote = Compra(referencia=referencia[:60], fecha=date.today(), estado="Pendiente",
+                      id_proveedor=proveedor.id_proveedor, id_usuario=current_user.id_usuario, total=0)
+        for id_var, (cant, costo) in renglones.items():
+            lote.detalles.append(DetalleCompra(id_variante=id_var, cantidad=cant, costo_unitario=costo))
+        lote.total = sum(c * k for c, k in renglones.values())
+        db.session.add(lote)
+        db.session.commit()
+        flash(f"{lote.referencia} registrado por ${lote.total:,.2f} ({lote.piezas} piezas). "
+              "Cuando llegue la mercancía márcalo como recibido.", "ok")
+        return redirect(url_for("views.lote", id_compra=lote.id_compra))
+
+    renglones = []
+    if request.args.get("sugeridas"):
+        _, filas = predicciones_actuales()
+        renglones = [{"id": f["variante"].id_variante, "cantidad": f["sugerido"],
+                      "costo": f["variante"].costo} for f in filas if f["sugerido"] > 0][:12]
+        ya = {r["id"] for r in renglones}
+        for v in Variante.query.filter(Variante.stock <= Variante.stock_minimo).all():
+            if v.id_variante not in ya and len(renglones) < 12:
+                renglones.append({"id": v.id_variante, "cantidad": v.stock_minimo * 2 - v.stock,
+                                  "costo": v.costo})
+    renglones += [{"id": None, "cantidad": 0, "costo": ""}] * max(0, 4 - len(renglones))
+    estado = request.args.get("estado", "")
+    q = Compra.query
+    if estado:
+        q = q.filter_by(estado=estado)
+    return render_template(
+        "lotes.html", renglones=renglones, estado=estado,
+        variantes=Variante.query.join(Producto).order_by(Producto.modelo).all(),
+        proveedores=Proveedor.query.order_by(Proveedor.nombre).all(),
+        lista=q.order_by(Compra.id_compra.desc()).limit(30).all(),
+        conteo=dict(db.session.query(Compra.estado, func.count()).group_by(Compra.estado).all()))
+
+
+@bp.route("/lotes/<int:id_compra>")
+@requiere_rol("Gerente")
+def lote(id_compra):
+    return render_template("lote.html", lote=db.get_or_404(Compra, id_compra), hoy=date.today())
+
+
+@bp.route("/lotes/<int:id_compra>/recibir", methods=["POST"])
+@requiere_rol("Gerente")
+def recibir_lote(id_compra):
+    """La mercancía llegó: se suma al stock y se actualiza el costo de compra."""
+    lote = db.get_or_404(Compra, id_compra)
+    if lote.estado != "Pendiente":
+        flash("Solo se puede recibir un lote pendiente.", "error")
+        return redirect(url_for("views.lote", id_compra=id_compra))
+    avisos_precio = []
+    for d in lote.detalles:
+        d.variante.stock += d.cantidad
+        d.variante.costo = d.costo_unitario
+        if d.variante.precio_venta <= d.costo_unitario:
+            avisos_precio.append(d.variante.etiqueta)
+    lote.estado, lote.fecha_recepcion = "Recibido", date.today()
+    avisos.notificar(("Gerente",), avisos.LOTE,
+                     f"{lote.referencia} recibido: {lote.piezas} piezas al inventario. "
+                     f"Saldo por pagar a {lote.proveedor.nombre}: ${lote.saldo:,.2f}.",
+                     f"/lotes/{lote.id_compra}")
+    db.session.commit()
+    flash(f"{lote.referencia} recibido; el inventario ya se actualizó.", "ok")
+    if avisos_precio:
+        flash("Ojo: el costo nuevo ya iguala o supera el precio de venta de "
+              + ", ".join(avisos_precio) + ". Ajusta el precio en Precios y ganancias.", "error")
+    return redirect(url_for("views.lote", id_compra=id_compra))
+
+
+@bp.route("/lotes/<int:id_compra>/cancelar", methods=["POST"])
+@requiere_rol("Gerente")
+def cancelar_lote(id_compra):
+    lote = db.get_or_404(Compra, id_compra)
+    if lote.estado == "Pendiente":
+        lote.estado = "Cancelado"
+        db.session.commit()
+        flash(f"{lote.referencia} cancelado.", "ok")
+    else:
+        flash("Solo se cancela un lote que aún no se recibe.", "error")
+    return redirect(url_for("views.lote", id_compra=id_compra))
+
+
+@bp.route("/lotes/<int:id_compra>/pagar", methods=["POST"])
+@requiere_rol("Gerente")
+def pagar_lote(id_compra):
+    """Registra un pago al proveedor. Si cubre el saldo, el lote se cierra como Pagado."""
+    lote = db.get_or_404(Compra, id_compra)
+    f = request.form
+    try:
+        monto = Decimal(f["monto"])
+        fecha = date.fromisoformat(f.get("fecha") or date.today().isoformat())
+    except (KeyError, ValueError, ArithmeticError):
+        monto, fecha = Decimal(0), date.today()
+    if lote.estado != "Recibido":
+        flash("Primero recibe el lote; un lote pagado o cancelado ya no admite pagos.", "error")
+    elif monto <= 0 or monto > lote.saldo:
+        flash(f"El monto debe ser mayor a 0 y no mayor al saldo (${lote.saldo:,.2f}).", "error")
+    else:
+        lote.pagos.append(PagoProveedor(fecha=fecha, monto=monto, metodo=f.get("metodo", "Efectivo"),
+                                        referencia=f.get("referencia", "").strip() or None,
+                                        id_usuario=current_user.id_usuario))
+        if lote.saldo <= 0:
+            lote.estado = "Pagado"
+            avisos.notificar(("Gerente",), avisos.PAGO,
+                             f"{lote.referencia} liquidado: total pagado a {lote.proveedor.nombre} "
+                             f"${lote.pagado:,.2f}.", f"/lotes/{lote.id_compra}")
+            flash(f"Lote cerrado. Total pagado al proveedor: ${lote.pagado:,.2f}.", "ok")
+        else:
+            flash(f"Pago de ${monto:,.2f} registrado. Saldo pendiente: ${lote.saldo:,.2f}.", "ok")
+        db.session.commit()
+    return redirect(url_for("views.lote", id_compra=id_compra))
+
+
+# --------------------------------------------------------------------- pagos
+@bp.route("/pagos")
+@requiere_rol("Gerente")
+def pagos():
+    """Pagos a proveedores: lo que se debe a cada uno y el historial de pagos."""
+    resumen = []
+    for p in Proveedor.query.order_by(Proveedor.nombre).all():
+        lotes_p = Compra.query.filter(Compra.id_proveedor == p.id_proveedor,
+                                      Compra.estado.in_(("Recibido", "Pagado"))).all()
+        if not lotes_p:
+            continue
+        comprado = sum((c.total for c in lotes_p), Decimal(0))
+        pagado = sum((c.pagado for c in lotes_p), Decimal(0))
+        resumen.append({"proveedor": p, "lotes": len(lotes_p), "comprado": comprado,
+                        "pagado": pagado, "saldo": comprado - pagado,
+                        "abiertos": [c for c in lotes_p if c.estado == "Recibido"]})
+    historial = PagoProveedor.query.order_by(PagoProveedor.fecha.desc(),
+                                             PagoProveedor.id_pago.desc()).limit(30).all()
+    return render_template("pagos.html", resumen=resumen, historial=historial,
+                           saldo_total=sum((r["saldo"] for r in resumen), Decimal(0)))
+
+
+# ---------------------------------------------------------- precios/ganancias
+@bp.route("/precios")
+@requiere_rol("Gerente")
+def precios():
+    """Precio de compra y de venta por prenda, con la ganancia y el margen."""
+    modelo = request.args.get("modelo", "").strip()
+    q = Variante.query.join(Producto).join(Talla)
+    if modelo:
+        q = q.filter(Producto.modelo.ilike(f"%{modelo}%"))
+    variantes = q.order_by(Producto.modelo, Talla.id_talla).all()
+    return render_template("precios.html", variantes=variantes, modelo=modelo)
+
+
+@bp.route("/precios/<int:id_variante>", methods=["POST"])
+@requiere_rol("Gerente")
+def actualizar_precio(id_variante):
+    v = db.get_or_404(Variante, id_variante)
+    f = request.form
+    try:
+        costo, precio = Decimal(f["costo"]), Decimal(f["precio"])
+        minimo = int(f.get("stock_minimo", v.stock_minimo))
+    except (KeyError, ValueError, ArithmeticError):
+        costo = precio = Decimal(0)
+        minimo = v.stock_minimo
+    if costo <= 0 or precio <= costo or minimo < 0:
+        flash("El costo debe ser mayor a 0 y el precio de venta mayor al costo.", "error")
+    else:
+        v.costo, v.precio_venta, v.stock_minimo = costo, precio, minimo
+        avisos.revisar_stock([v])
+        db.session.commit()
+        flash(f"{v.etiqueta}: compra ${costo:,.2f}, venta ${precio:,.2f}, "
+              f"ganancia ${v.ganancia:,.2f} por pieza ({v.margen:.0f}%).", "ok")
+    return redirect(url_for("views.precios", modelo=request.args.get("modelo", "")))
+
+
+# ------------------------------------------------------------------ reportes
+def _periodo():
+    """Lee el periodo del formulario; por defecto, el mes anterior completo."""
+    hoy = date.today()
+    fin_def = hoy.replace(day=1) - timedelta(days=1)
+    try:
+        desde = date.fromisoformat(request.args.get("desde", ""))
+        hasta = date.fromisoformat(request.args.get("hasta", ""))
+    except ValueError:
+        desde, hasta = fin_def.replace(day=1), fin_def
+    return (desde, hasta) if desde <= hasta else (hasta, desde)
+
+
+@bp.route("/reportes")
+@requiere_rol("Gerente")
+def reportes():
+    """Reporte de ventas, desglose de ganancia y pagos del periodo (HU10)."""
+    desde, hasta = _periodo()
+    return render_template("reportes.html", r=reportes_mod.resumen_ventas(desde, hasta))
+
+
+@bp.route("/reportes/pdf")
+@requiere_rol("Gerente")
+def reporte_pdf():
+    """Descarga el reporte en PDF (RF13)."""
+    desde, hasta = _periodo()
+    periodo, filas = predicciones_actuales()
+    pdf = reportes_mod.generar_pdf(reportes_mod.resumen_ventas(desde, hasta), periodo, filas)
+    return Response(pdf, mimetype="application/pdf", headers={
+        "Content-Disposition": f"attachment; filename=reporte_gipsy_{desde:%Y%m%d}_{hasta:%Y%m%d}.pdf"})

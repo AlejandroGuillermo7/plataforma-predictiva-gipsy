@@ -1,10 +1,11 @@
 """
-Modelos de la base de datos (las 14 tablas del modelo relacional del proyecto).
+Modelos de la base de datos (las 16 tablas del modelo relacional del proyecto).
 Cada clase corresponde a una tabla; los nombres coinciden con el diccionario
 de datos del reporte.
 """
 
 from datetime import datetime
+from decimal import Decimal
 
 from flask_login import UserMixin
 from sqlalchemy import CheckConstraint, UniqueConstraint, func
@@ -98,6 +99,7 @@ class Variante(db.Model):
     precio_venta = db.Column(db.Numeric(10, 2), nullable=False)
     costo = db.Column(db.Numeric(10, 2), nullable=False)
     stock = db.Column(db.Integer, nullable=False, default=0)
+    stock_minimo = db.Column(db.Integer, nullable=False, default=3)  # debajo de esto se notifica
     producto = db.relationship("Producto")
     talla = db.relationship("Talla")
     color = db.relationship("Color")
@@ -105,6 +107,20 @@ class Variante(db.Model):
     @property
     def etiqueta(self) -> str:
         return f"{self.producto.modelo} · {self.talla.nombre} · {self.color.nombre}"
+
+    @property
+    def ganancia(self):
+        """Ganancia por pieza con los precios actuales."""
+        return self.precio_venta - self.costo
+
+    @property
+    def margen(self) -> float:
+        """Porcentaje de ganancia sobre el precio de venta."""
+        return float(self.ganancia / self.precio_venta * 100) if self.precio_venta else 0.0
+
+    @property
+    def stock_bajo(self) -> bool:
+        return self.stock <= self.stock_minimo
 
 
 class Importacion(db.Model):
@@ -129,6 +145,12 @@ class Venta(db.Model):
     usuario = db.relationship("Usuario")
     detalles = db.relationship("DetalleVenta", back_populates="venta", cascade="all, delete-orphan")
 
+    @property
+    def ganancia(self):
+        """Ingresos menos el costo de las prendas vendidas."""
+        return sum(((d.precio_unitario - (d.costo_unitario if d.costo_unitario is not None else d.variante.costo))
+                    * d.cantidad for d in self.detalles), Decimal(0))
+
 
 class DetalleVenta(db.Model):
     __tablename__ = "detalle_venta"
@@ -137,17 +159,46 @@ class DetalleVenta(db.Model):
     id_variante = db.Column(db.Integer, db.ForeignKey("variante.id_variante"), primary_key=True)
     cantidad = db.Column(db.Integer, nullable=False)
     precio_unitario = db.Column(db.Numeric(10, 2), nullable=False)
+    costo_unitario = db.Column(db.Numeric(10, 2))  # costo de la prenda al momento de la venta
     venta = db.relationship("Venta", back_populates="detalles")
     variante = db.relationship("Variante")
 
 
 class Compra(db.Model):
+    """Lote o paquete pedido a un proveedor (módulo de lotes).
+
+    Ciclo de vida: Pendiente (en camino) -> Recibido (entra al inventario)
+    -> Pagado (se liquidó al proveedor). Un lote pendiente puede cancelarse.
+    """
     __tablename__ = "compra"
+    __table_args__ = (
+        CheckConstraint("estado IN ('Pendiente','Recibido','Pagado','Cancelado')", name="ck_compra_estado"),
+    )
     id_compra = db.Column(db.Integer, primary_key=True)
-    fecha = db.Column(db.Date, nullable=False)
+    referencia = db.Column(db.String(60), nullable=False)  # nombre del lote o paquete
+    fecha = db.Column(db.Date, nullable=False)  # fecha del pedido
+    fecha_recepcion = db.Column(db.Date)
+    estado = db.Column(db.String(10), nullable=False, default="Pendiente")
     total = db.Column(db.Numeric(10, 2), nullable=False)
     id_proveedor = db.Column(db.Integer, db.ForeignKey("proveedor.id_proveedor"), nullable=False)
     id_usuario = db.Column(db.Integer, db.ForeignKey("usuario.id_usuario"), nullable=False)
+    proveedor = db.relationship("Proveedor")
+    usuario = db.relationship("Usuario")
+    detalles = db.relationship("DetalleCompra", back_populates="compra", cascade="all, delete-orphan")
+    pagos = db.relationship("PagoProveedor", back_populates="compra", cascade="all, delete-orphan",
+                            order_by="PagoProveedor.fecha")
+
+    @property
+    def piezas(self) -> int:
+        return sum(d.cantidad for d in self.detalles)
+
+    @property
+    def pagado(self):
+        return sum((p.monto for p in self.pagos), Decimal(0))
+
+    @property
+    def saldo(self):
+        return self.total - self.pagado
 
 
 class DetalleCompra(db.Model):
@@ -157,6 +208,39 @@ class DetalleCompra(db.Model):
     id_variante = db.Column(db.Integer, db.ForeignKey("variante.id_variante"), primary_key=True)
     cantidad = db.Column(db.Integer, nullable=False)
     costo_unitario = db.Column(db.Numeric(10, 2), nullable=False)
+    compra = db.relationship("Compra", back_populates="detalles")
+    variante = db.relationship("Variante")
+
+
+class PagoProveedor(db.Model):
+    """Pago (total o parcial) de un lote al proveedor. Cuando la suma cubre el total, el lote se cierra."""
+    __tablename__ = "pago_proveedor"
+    __table_args__ = (CheckConstraint("monto > 0", name="ck_pago_monto"),)
+    id_pago = db.Column(db.Integer, primary_key=True)
+    id_compra = db.Column(db.Integer, db.ForeignKey("compra.id_compra"), nullable=False)
+    fecha = db.Column(db.Date, nullable=False)
+    monto = db.Column(db.Numeric(10, 2), nullable=False)
+    metodo = db.Column(db.String(20), nullable=False)  # Efectivo / Transferencia / Tarjeta
+    referencia = db.Column(db.String(60))  # folio de transferencia o recibo
+    id_usuario = db.Column(db.Integer, db.ForeignKey("usuario.id_usuario"), nullable=False)
+    compra = db.relationship("Compra", back_populates="pagos")
+    usuario = db.relationship("Usuario")
+
+
+class Notificacion(db.Model):
+    """Aviso para un usuario: stock bajo, desabasto previsto, lotes y pagos."""
+    __tablename__ = "notificacion"
+    id_notificacion = db.Column(db.Integer, primary_key=True)
+    id_usuario = db.Column(db.Integer, db.ForeignKey("usuario.id_usuario"), nullable=False)
+    tipo = db.Column(db.String(20), nullable=False)
+    mensaje = db.Column(db.String(255), nullable=False)
+    enlace = db.Column(db.String(120))
+    id_variante = db.Column(db.Integer, db.ForeignKey("variante.id_variante"))
+    fecha = db.Column(db.DateTime, nullable=False, default=datetime.now)
+    leida = db.Column(db.Boolean, nullable=False, default=False)
+    fecha_lectura = db.Column(db.DateTime)
+    usuario = db.relationship("Usuario")
+    variante = db.relationship("Variante")
 
 
 class Prediccion(db.Model):

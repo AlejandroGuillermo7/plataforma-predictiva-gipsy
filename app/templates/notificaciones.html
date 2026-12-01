@@ -1,0 +1,58 @@
+{% extends "base.html" %}
+{% block titulo %}Notificaciones{% endblock %}
+{% block contenido %}
+{% set color = {'Stock bajo': 'danger', 'Desabasto previsto': 'alert', 'Predicción': 'alert', 'Lote': 'ok', 'Pago': 'ok'} %}
+<div class="page-top">
+  <div>
+    <h1 class="page-title">Notificaciones</h1>
+    <p class="page-subtitle">Avisos de stock bajo, predicciones, lotes y pagos a proveedores.</p>
+  </div>
+</div>
+
+{% if sin_leer %}
+<div class="aviso-forzoso">Tienes {{ sin_leer | length }} notificaciones sin leer. Revísalas y confirma para continuar usando el sistema.</div>
+<div class="panel-card">
+  <div class="panel-head">
+    <h2>Sin leer</h2>
+    <form method="post" action="{{ url_for('views.marcar_notificaciones') }}">
+      <input type="hidden" name="siguiente" value="{{ siguiente }}">
+      <button type="submit">Enterado, continuar</button>
+    </form>
+  </div>
+  <ul class="noti-list">
+    {% for n in sin_leer %}
+    <li class="noti-item nueva">
+      <span class="badge {{ color.get(n.tipo, 'gray') }}">{{ n.tipo }}</span>
+      <div>
+        <p>{{ n.mensaje }}</p>
+        {% if n.enlace %}
+        <form method="post" action="{{ url_for('views.marcar_notificaciones') }}">
+          <input type="hidden" name="siguiente" value="{{ n.enlace }}">
+          <button type="submit" class="small soft">Ir a resolver</button>
+        </form>
+        {% endif %}
+      </div>
+      <span class="noti-fecha">{{ n.fecha.strftime('%d/%m/%Y %H:%M') }}</span>
+    </li>
+    {% endfor %}
+  </ul>
+</div>
+{% else %}
+<div class="panel-card"><div class="empty-state">No tienes notificaciones pendientes.</div></div>
+{% endif %}
+
+{% if leidas %}
+<div class="panel-card">
+  <div class="panel-head"><h2>Leídas recientemente</h2></div>
+  <ul class="noti-list">
+    {% for n in leidas %}
+    <li class="noti-item">
+      <span class="badge gray">{{ n.tipo }}</span>
+      <div><p>{{ n.mensaje }}</p></div>
+      <span class="noti-fecha">{{ n.fecha.strftime('%d/%m/%Y %H:%M') }}</span>
+    </li>
+    {% endfor %}
+  </ul>
+</div>
+{% endif %}
+{% endblock %}

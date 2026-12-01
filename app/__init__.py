@@ -5,9 +5,11 @@ Fábrica de la aplicación Flask. Configura la base de datos, el inicio de
 sesión y registra los módulos (blueprints) del sistema.
 
 Base de datos:
-    Por defecto usa SQLite (archivo gipsy.db) para que el sistema funcione
-    sin instalar nada. Para usar PostgreSQL, definir la variable de entorno:
-        DATABASE_URL=postgresql+psycopg2://usuario:contrasena@localhost/gipsy_db
+    Por defecto usa SQLite (archivo instance/gipsy.db) para que el sistema
+    funcione sin instalar nada. Para usar MySQL/MariaDB de XAMPP, definir la
+    variable de entorno (usuario root sin contraseña, como viene XAMPP):
+        DATABASE_URL=mysql+pymysql://root:@localhost:3306/gipsy_db?charset=utf8mb4
+    Los archivos xampp_crear_bd.bat y xampp_iniciar.bat ya la definen.
 """
 
 import os
@@ -34,6 +36,9 @@ def create_app(config: dict | None = None) -> Flask:
     )
     if config:
         app.config.update(config)
+    if app.config["SQLALCHEMY_DATABASE_URI"].startswith("mysql"):
+        # MySQL cierra conexiones inactivas; se revisan antes de usarlas
+        app.config.setdefault("SQLALCHEMY_ENGINE_OPTIONS", {"pool_pre_ping": True, "pool_recycle": 280})
 
     db.init_app(app)
     login_manager.init_app(app)
@@ -52,3 +57,18 @@ def create_app(config: dict | None = None) -> Flask:
         return f"${float(valor or 0):,.2f}"
 
     return app
+
+
+def asegurar_base_mysql(url: str) -> None:
+    """Crea la base de datos en MySQL/MariaDB (XAMPP) si todavía no existe."""
+    from sqlalchemy import create_engine, text
+    from sqlalchemy.engine import make_url
+
+    datos = make_url(url)
+    if not datos.drivername.startswith("mysql") or not datos.database:
+        return
+    servidor = create_engine(datos.set(database=""))
+    with servidor.connect() as con:
+        con.execute(text(f"CREATE DATABASE IF NOT EXISTS `{datos.database}` "
+                         "CHARACTER SET utf8mb4 COLLATE utf8mb4_spanish_ci"))
+    servidor.dispose()

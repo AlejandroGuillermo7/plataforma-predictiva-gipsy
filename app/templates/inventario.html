@@ -88,6 +88,8 @@
           <td class="cell-right">
             {% if v.stock == 0 %}
               <span class="badge danger">Agotado</span>
+            {% elif v.stock_bajo %}
+              <span class="badge alert">{{ v.stock }} · bajo</span>
             {% else %}
               {{ v.stock }}
             {% endif %}
@@ -121,10 +123,11 @@
         <select name="talla">{% for t in tallas %}<option value="{{ t.id_talla }}">{{ t.nombre }}</option>{% endfor %}</select>
       </label>
       <label class="field">Color<input name="color" required placeholder="Negro"></label>
-      <label class="field">Precio<input name="precio" type="number" step="0.01" min="0.01" required></label>
-      <label class="field">Costo<input name="costo" type="number" step="0.01" min="0" required></label>
-      <label class="field">Stock<input name="stock" type="number" min="0" value="0" required></label>
+      <label class="field">Precio de venta<input name="precio" type="number" step="0.01" min="0.01" required></label>
+      <label class="field">Precio de compra<input name="costo" type="number" step="0.01" min="0" required></label>
+      <label class="field">Stock mínimo<input name="stock_minimo" type="number" min="0" value="3" required></label>
     </div>
+    <p class="kpi-meta">La prenda se da de alta con stock 0. La mercancía entra al inventario cuando el gerente recibe un lote de compra.</p>
     <button type="submit">Guardar</button>
   </form>
 </div>

@@ -1,0 +1,54 @@
+{% extends "base.html" %}
+{% block titulo %}Pagos a proveedores{% endblock %}
+{% block contenido %}
+<div class="page-top">
+  <div>
+    <h1 class="page-title">Pagos a proveedores</h1>
+    <p class="page-subtitle">Lo que se le debe a cada proveedor por los lotes recibidos y el historial de pagos.</p>
+  </div>
+</div>
+
+<div class="kpi-grid">
+  <div class="kpi-card"><div class="kpi-label">Saldo total por pagar</div><div class="kpi-value {{ 'alert' if saldo_total > 0 }}">{{ saldo_total | dinero }}</div><div class="kpi-meta">Lotes recibidos sin liquidar</div></div>
+  <div class="kpi-card"><div class="kpi-label">Proveedores con compras</div><div class="kpi-value">{{ resumen | length }}</div><div class="kpi-meta">&nbsp;</div></div>
+</div>
+
+<div class="panel-card">
+  <div class="panel-head"><h2>Estado de cuenta por proveedor</h2></div>
+  <div class="table-wrap">
+    <table class="data-table">
+      <thead><tr><th>Proveedor</th><th class="cell-right">Lotes</th><th class="cell-right">Comprado</th><th class="cell-right">Pagado</th><th class="cell-right">Saldo</th><th>Lotes por pagar</th></tr></thead>
+      <tbody>
+        {% for r in resumen %}
+        <tr class="{{ 'risk' if r.saldo > 0 }}">
+          <td>{{ r.proveedor.nombre }}</td>
+          <td class="cell-right">{{ r.lotes }}</td>
+          <td class="cell-right">{{ r.comprado | dinero }}</td>
+          <td class="cell-right">{{ r.pagado | dinero }}</td>
+          <td class="cell-right"><strong>{{ r.saldo | dinero }}</strong></td>
+          <td>{% for c in r.abiertos %}<a class="card-link" href="{{ url_for('views.lote', id_compra=c.id_compra) }}">{{ c.referencia }} ({{ c.saldo | dinero }})</a>{% if not loop.last %}<br>{% endif %}{% else %}<span class="badge ok">Al corriente</span>{% endfor %}</td>
+        </tr>
+        {% else %}
+        <tr><td colspan="6" class="empty-state">Todavía no se ha recibido ningún lote.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+
+<div class="panel-card">
+  <div class="panel-head"><h2>Últimos pagos</h2></div>
+  <div class="table-wrap">
+    <table class="data-table">
+      <thead><tr><th>Fecha</th><th>Proveedor</th><th>Lote</th><th>Método</th><th>Referencia</th><th class="cell-right">Monto</th></tr></thead>
+      <tbody>
+        {% for p in historial %}
+        <tr><td>{{ p.fecha.strftime('%d/%m/%Y') }}</td><td>{{ p.compra.proveedor.nombre }}</td><td><a class="card-link" href="{{ url_for('views.lote', id_compra=p.id_compra) }}">{{ p.compra.referencia }}</a></td><td>{{ p.metodo }}</td><td>{{ p.referencia or '' }}</td><td class="cell-right">{{ p.monto | dinero }}</td></tr>
+        {% else %}
+        <tr><td colspan="6" class="empty-state">Sin pagos registrados.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+{% endblock %}

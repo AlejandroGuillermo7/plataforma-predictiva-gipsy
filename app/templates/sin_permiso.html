@@ -1,0 +1,13 @@
+{% extends "base.html" %}
+{% block titulo %}Sin permiso{% endblock %}
+{% block contenido %}
+<div class="page-top">
+  <div>
+    <h1 class="page-title">Esta pantalla no es para tu rol</h1>
+    <p class="page-subtitle">Entraste como <strong>{{ current_user.rol.nombre }}</strong>. Esta sección la usa otro rol (por ejemplo, Lotes y Pagos son del gerente).</p>
+  </div>
+</div>
+<div class="panel-card">
+  <a class="card-link" href="{{ url_for('views.panel') }}">Volver al panel</a>
+</div>
+{% endblock %}

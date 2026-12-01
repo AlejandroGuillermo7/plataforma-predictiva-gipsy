@@ -1,0 +1,80 @@
+{% extends "base.html" %}
+{% block titulo %}{{ lote.referencia }}{% endblock %}
+{% block contenido %}
+{% set color = {'Pendiente': 'alert', 'Recibido': 'gray', 'Pagado': 'ok', 'Cancelado': 'danger'} %}
+<div class="page-top">
+  <div>
+    <h1 class="page-title">{{ lote.referencia }}</h1>
+    <p class="page-subtitle">Folio {{ lote.id_compra }} · {{ lote.proveedor.nombre }} · pedido el {{ lote.fecha.strftime('%d/%m/%Y') }} por {{ lote.usuario.nombre }}</p>
+    <div class="steps">
+      <span class="badge {{ color[lote.estado] }}">Estado: {{ lote.estado }}</span>
+      <span class="badge {{ 'ok' if lote.estado != 'Cancelado' else 'gray' }}">1. Pedido</span>
+      <span class="badge {{ 'ok' if lote.estado in ('Recibido', 'Pagado') else 'gray' }}">2. Recibido{% if lote.fecha_recepcion %} {{ lote.fecha_recepcion.strftime('%d/%m') }}{% endif %}</span>
+      <span class="badge {{ 'ok' if lote.estado == 'Pagado' else 'gray' }}">3. Pagado al proveedor</span>
+    </div>
+  </div>
+  <div class="page-actions">
+    {% if lote.estado == 'Pendiente' %}
+      <form method="post" action="{{ url_for('views.recibir_lote', id_compra=lote.id_compra) }}"><button type="submit">Marcar como recibido</button></form>
+      <form method="post" action="{{ url_for('views.cancelar_lote', id_compra=lote.id_compra) }}"><button type="submit" class="secondary">Cancelar lote</button></form>
+    {% endif %}
+    <a class="card-link" href="{{ url_for('views.lotes') }}">Volver a lotes</a>
+  </div>
+</div>
+
+<div class="kpi-grid">
+  <div class="kpi-card"><div class="kpi-label">Total del lote</div><div class="kpi-value">{{ lote.total | dinero }}</div><div class="kpi-meta">{{ lote.piezas }} piezas</div></div>
+  <div class="kpi-card"><div class="kpi-label">Pagado</div><div class="kpi-value">{{ lote.pagado | dinero }}</div><div class="kpi-meta">{{ lote.pagos | length }} pagos</div></div>
+  <div class="kpi-card"><div class="kpi-label">Saldo pendiente</div><div class="kpi-value {{ 'alert' if lote.saldo > 0 and lote.estado != 'Cancelado' }}">{{ (lote.saldo if lote.estado != 'Cancelado' else 0) | dinero }}</div><div class="kpi-meta">{% if lote.estado == 'Pagado' %}Lote cerrado{% elif lote.estado == 'Pendiente' %}Se paga al recibir{% else %}&nbsp;{% endif %}</div></div>
+</div>
+
+<div class="panel-card">
+  <div class="panel-head"><h2>Prendas del lote</h2></div>
+  <div class="table-wrap">
+    <table class="data-table">
+      <thead><tr><th>Prenda</th><th class="cell-right">Piezas</th><th class="cell-right">Precio de compra</th><th class="cell-right">Precio de venta</th><th class="cell-right">Ganancia c/u</th><th class="cell-right">Subtotal</th></tr></thead>
+      <tbody>
+        {% for d in lote.detalles %}
+        {% set g = d.variante.precio_venta - d.costo_unitario %}
+        <tr>
+          <td>{{ d.variante.etiqueta }}</td>
+          <td class="cell-right">{{ d.cantidad }}</td>
+          <td class="cell-right">{{ d.costo_unitario | dinero }}</td>
+          <td class="cell-right">{{ d.variante.precio_venta | dinero }}</td>
+          <td class="cell-right {{ 'ganancia-pos' if g > 0 else 'ganancia-neg' }}">{{ g | dinero }}</td>
+          <td class="cell-right">{{ (d.costo_unitario * d.cantidad) | dinero }}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+
+<div class="panel-card">
+  <div class="panel-head"><h2>Pagos al proveedor</h2></div>
+  {% if lote.estado == 'Recibido' %}
+  <form method="post" action="{{ url_for('views.pagar_lote', id_compra=lote.id_compra) }}" class="inline-form" style="margin-bottom:18px">
+    <label class="field">Monto<input name="monto" type="number" step="0.01" min="0.01" max="{{ lote.saldo }}" value="{{ lote.saldo }}" required></label>
+    <label class="field">Fecha<input name="fecha" type="date" value="{{ hoy.isoformat() }}"></label>
+    <label class="field">Método
+      <select name="metodo"><option>Efectivo</option><option>Transferencia</option><option>Tarjeta</option></select>
+    </label>
+    <label class="field">Referencia<input name="referencia" placeholder="Folio o recibo"></label>
+    <button type="submit">Registrar pago</button>
+  </form>
+  {% endif %}
+  <div class="table-wrap">
+    <table class="data-table">
+      <thead><tr><th>Fecha</th><th>Método</th><th>Referencia</th><th>Registró</th><th class="cell-right">Monto</th></tr></thead>
+      <tbody>
+        {% for p in lote.pagos %}
+        <tr><td>{{ p.fecha.strftime('%d/%m/%Y') }}</td><td>{{ p.metodo }}</td><td>{{ p.referencia or '' }}</td><td>{{ p.usuario.nombre }}</td><td class="cell-right">{{ p.monto | dinero }}</td></tr>
+        {% else %}
+        <tr><td colspan="5" class="empty-state">{% if lote.estado == 'Pendiente' %}Los pagos se registran cuando llega la mercancía.{% else %}Sin pagos registrados.{% endif %}</td></tr>
+        {% endfor %}
+        {% if lote.pagos %}<tr><td colspan="4"><strong>Total pagado</strong></td><td class="cell-right"><strong>{{ lote.pagado | dinero }}</strong></td></tr>{% endif %}
+      </tbody>
+    </table>
+  </div>
+</div>
+{% endblock %}

@@ -20,11 +20,35 @@
     <div class="kpi-meta">Requieren compra inmediata</div>
   </div>
   <div class="kpi-card">
+    <div class="kpi-label">Stock bajo</div>
+    <div class="kpi-value {{ 'alert' if stock_bajo }}">{{ stock_bajo | length }}</div>
+    <div class="kpi-meta">En o debajo de su stock mínimo</div>
+  </div>
+  <div class="kpi-card">
     <div class="kpi-label">Baja rotación</div>
     <div class="kpi-value">{{ rezagadas | length }}</div>
     <div class="kpi-meta">Productos sin movimiento reciente</div>
   </div>
 </div>
+
+{% if stock_bajo %}
+<div class="panel-card">
+  <div class="panel-head">
+    <h2>Stock bajo ahora</h2>
+    {% if current_user.rol.nombre == 'Gerente' %}<a class="card-link" href="{{ url_for('views.lotes', sugeridas=1) }}">Pedir lote</a>{% endif %}
+  </div>
+  <div class="table-wrap">
+    <table class="data-table">
+      <thead><tr><th>Prenda</th><th class="cell-right">Stock</th><th class="cell-right">Mínimo</th></tr></thead>
+      <tbody>
+        {% for v in stock_bajo[:8] %}
+        <tr class="risk"><td>{{ v.etiqueta }}</td><td class="cell-right">{% if v.stock == 0 %}<span class="badge danger">Agotado</span>{% else %}{{ v.stock }}{% endif %}</td><td class="cell-right">{{ v.stock_minimo }}</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+{% endif %}
 
 <div class="home-section">
   <div class="panel-card">

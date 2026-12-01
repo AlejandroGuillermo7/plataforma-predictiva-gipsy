@@ -1,0 +1,54 @@
+{% extends "base.html" %}
+{% block titulo %}Reportes{% endblock %}
+{% block contenido %}
+<div class="page-top">
+  <div>
+    <h1 class="page-title">Reporte de ventas y ganancias</h1>
+    <p class="page-subtitle">Elige un periodo. El PDF incluye además las recomendaciones de compra del modelo.</p>
+  </div>
+</div>
+
+<div class="panel-card">
+  <form class="inline-form" method="get">
+    <label class="field">Desde<input type="date" name="desde" value="{{ r.desde.isoformat() }}"></label>
+    <label class="field">Hasta<input type="date" name="hasta" value="{{ r.hasta.isoformat() }}"></label>
+    <button type="submit">Ver reporte</button>
+    <a class="card-link" href="{{ url_for('views.reporte_pdf', desde=r.desde.isoformat(), hasta=r.hasta.isoformat()) }}">Descargar PDF</a>
+  </form>
+</div>
+
+<div class="kpi-grid">
+  <div class="kpi-card"><div class="kpi-label">Ventas</div><div class="kpi-value">{{ r.total | dinero }}</div><div class="kpi-meta">{{ r.tickets }} tickets · {{ r.piezas }} piezas</div></div>
+  <div class="kpi-card"><div class="kpi-label">Costo de lo vendido</div><div class="kpi-value">{{ r.costo | dinero }}</div><div class="kpi-meta">Precio de compra de esas piezas</div></div>
+  <div class="kpi-card"><div class="kpi-label">Ganancia bruta</div><div class="kpi-value">{{ r.ganancia | dinero }}</div><div class="kpi-meta">Margen {{ '%.1f' % r.margen }} %</div></div>
+  <div class="kpi-card"><div class="kpi-label">Pagado a proveedores</div><div class="kpi-value">{{ r.pagado_proveedores | dinero }}</div><div class="kpi-meta">{{ r.lotes_recibidos }} lotes recibidos ({{ r.comprado | dinero }})</div></div>
+</div>
+
+<div class="panel-card">
+  <div class="panel-head"><h2>Desglose de ganancia por categoría</h2></div>
+  <div class="table-wrap">
+    <table class="data-table">
+      <thead><tr><th>Categoría</th><th class="cell-right">Piezas</th><th class="cell-right">Ingresos</th><th class="cell-right">Costo</th><th class="cell-right">Ganancia</th><th class="cell-right">Margen</th></tr></thead>
+      <tbody>
+        {% for c in r.por_categoria %}
+        <tr><td>{{ c.nombre }}</td><td class="cell-right">{{ c.piezas }}</td><td class="cell-right">{{ c.ingresos | dinero }}</td><td class="cell-right">{{ c.costo | dinero }}</td><td class="cell-right ganancia-pos">{{ c.ganancia | dinero }}</td><td class="cell-right">{{ '%.0f' % c.margen }} %</td></tr>
+        {% else %}<tr><td colspan="6" class="empty-state">Sin ventas en el periodo.</td></tr>{% endfor %}
+        {% if r.por_categoria %}<tr><td><strong>Total</strong></td><td class="cell-right"><strong>{{ r.piezas }}</strong></td><td class="cell-right"><strong>{{ r.total | dinero }}</strong></td><td class="cell-right"><strong>{{ r.costo | dinero }}</strong></td><td class="cell-right"><strong>{{ r.ganancia | dinero }}</strong></td><td class="cell-right"><strong>{{ '%.0f' % r.margen }} %</strong></td></tr>{% endif %}
+      </tbody>
+    </table>
+  </div>
+</div>
+
+<div class="panel-card">
+  <div class="panel-head"><h2>Prendas más vendidas</h2></div>
+  <div class="table-wrap">
+    <table class="data-table">
+      <thead><tr><th>Prenda</th><th class="cell-right">Piezas</th><th class="cell-right">Ingresos</th><th class="cell-right">Ganancia</th></tr></thead>
+      <tbody>
+        {% for t in r.top %}<tr><td>{{ t.variante.etiqueta }}</td><td class="cell-right">{{ t.piezas }}</td><td class="cell-right">{{ t.ingresos | dinero }}</td><td class="cell-right">{{ t.ganancia | dinero }}</td></tr>
+        {% else %}<tr><td colspan="4" class="empty-state">Sin ventas en el periodo.</td></tr>{% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+{% endblock %}
