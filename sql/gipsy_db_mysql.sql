@@ -2,7 +2,7 @@
 -- Base de datos: gipsy_db (MySQL 8 / MariaDB 10.4+ de XAMPP)
 -- Plataforma de Análisis Predictivo Gipsy - Equipo 4, ITO
 -- Generado el 30/11/2026 23:41 con exportar_mysql.py
--- Contiene DATOS DE EJEMPLO generados por seed.py (no son ventas reales).
+-- Contiene DATOS DE EJEMPLO generados por seed.py (no son ventas reales del establecimiento).
 -- phpMyAdmin: Importar > elegir este archivo > Importar.
 -- =============================================================
 SET NAMES utf8mb4;
