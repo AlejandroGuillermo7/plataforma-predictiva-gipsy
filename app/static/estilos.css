@@ -329,7 +329,7 @@ button.soft {
 }
 
 .data-table th {
-  text-align: left;
+  text-align: center;
   font-size: 0.78rem;
   color: var(--muted);
   text-transform: uppercase;
@@ -340,6 +340,7 @@ button.soft {
 }
 
 .data-table td {
+  text-align: center;
   padding: 12px;
   border-bottom: 1px solid var(--line);
   vertical-align: middle;
@@ -356,6 +357,16 @@ button.soft {
 .cell-right {
   text-align: right;
   font-variant-numeric: tabular-nums;
+}
+
+/* En las tablas de datos todo va centrado, también las cifras */
+.data-table .cell-right {
+  text-align: center;
+}
+
+.data-table td form,
+.data-table td .inline-form {
+  justify-content: center;
 }
 
 .badge {
