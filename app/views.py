@@ -22,6 +22,7 @@ from .models import (Categoria, Color, Compra, DetalleCompra, DetalleVenta, Impo
 bp = Blueprint("views", __name__)
 
 DIAS_BAJA_ROTACION = 60
+POR_PAGINA_INVENTARIO = 15
 
 
 # ----------------------------------------------------- notificaciones forzosas
@@ -129,7 +130,7 @@ def panel():
 @bp.route("/inventario")
 @login_required
 def inventario():
-    """Pantalla 4: consulta de existencias con filtros (HU04)."""
+    """Pantalla 4: consulta de existencias con filtros y paginación (HU04)."""
     q = (Variante.query.join(Producto).join(Talla).join(Color)
          .join(Categoria, Producto.id_categoria == Categoria.id_categoria))
     filtros = {k: request.args.get(k, "") for k in ("modelo", "categoria", "talla", "color")}
@@ -141,11 +142,31 @@ def inventario():
         q = q.filter(Talla.id_talla == int(filtros["talla"]))
     if filtros["color"]:
         q = q.filter(Color.id_color == int(filtros["color"]))
-    variantes = q.order_by(Producto.modelo, Talla.id_talla, Color.nombre).all()
-    return render_template("inventario.html", variantes=variantes, filtros=filtros,
-                           categorias=Categoria.query.order_by(Categoria.nombre).all(),
-                           tallas=Talla.query.order_by(Talla.id_talla).all(),
-                           colores=Color.query.order_by(Color.nombre).all())
+
+    todas_filtradas = q.all()
+    totales = {
+        "variantes": len(todas_filtradas),
+        "sin_stock": sum(1 for v in todas_filtradas if v.stock == 0),
+        "stock_total": sum((v.stock for v in todas_filtradas), 0),
+    }
+
+    pagina = max(request.args.get("pagina", 1, type=int), 1)
+    paginacion = q.order_by(Producto.modelo, Talla.id_talla, Color.nombre).paginate(
+        page=pagina, per_page=POR_PAGINA_INVENTARIO, error_out=False
+    )
+    filtros_activos = {k: v for k, v in filtros.items() if v}
+
+    return render_template(
+        "inventario.html",
+        variantes=paginacion.items,
+        paginacion=paginacion,
+        filtros=filtros,
+        filtros_activos=filtros_activos,
+        totales=totales,
+        categorias=Categoria.query.order_by(Categoria.nombre).all(),
+        tallas=Talla.query.order_by(Talla.id_talla).all(),
+        colores=Color.query.order_by(Color.nombre).all(),
+    )
 
 
 @bp.route("/inventario/nuevo", methods=["POST"])
@@ -396,6 +417,10 @@ def _renglones_formulario(f):
     return renglones
 
 
+def _recalcular_total_lote(lote: Compra) -> None:
+    lote.total = sum((d.cantidad * d.costo_unitario for d in lote.detalles), Decimal(0))
+
+
 @bp.route("/lotes", methods=["GET", "POST"])
 @requiere_rol("Gerente")
 def lotes():
@@ -425,7 +450,7 @@ def lotes():
                       id_proveedor=proveedor.id_proveedor, id_usuario=current_user.id_usuario, total=0)
         for id_var, (cant, costo) in renglones.items():
             lote.detalles.append(DetalleCompra(id_variante=id_var, cantidad=cant, costo_unitario=costo))
-        lote.total = sum(c * k for c, k in renglones.values())
+        _recalcular_total_lote(lote)
         db.session.add(lote)
         db.session.commit()
         flash(f"{lote.referencia} registrado por ${lote.total:,.2f} ({lote.piezas} piezas). "
@@ -458,7 +483,128 @@ def lotes():
 @bp.route("/lotes/<int:id_compra>")
 @requiere_rol("Gerente")
 def lote(id_compra):
-    return render_template("lote.html", lote=db.get_or_404(Compra, id_compra), hoy=date.today())
+    variantes = (Variante.query.join(Producto).join(Talla).join(Color)
+                 .order_by(Producto.modelo, Talla.id_talla, Color.nombre).all())
+    proveedores = Proveedor.query.order_by(Proveedor.nombre).all()
+    return render_template("lote.html", lote=db.get_or_404(Compra, id_compra),
+                           variantes=variantes, proveedores=proveedores, hoy=date.today())
+
+
+@bp.route("/lotes/<int:id_compra>/editar", methods=["POST"])
+@requiere_rol("Gerente")
+def editar_lote_completo(id_compra):
+    """Edita datos generales del lote y todas sus prendas (modificar, agregar o eliminar)."""
+    lote = db.get_or_404(Compra, id_compra)
+    if lote.estado != "Pendiente":
+        flash("Solo se puede editar un lote en estado Pendiente.", "error")
+        return redirect(url_for("views.lote", id_compra=id_compra))
+
+    f = request.form
+    referencia = f.get("referencia", "").strip() or lote.referencia
+    try:
+        fecha_pedido = date.fromisoformat(f.get("fecha") or lote.fecha.isoformat())
+    except ValueError:
+        flash("La fecha del lote no es válida.", "error")
+        return redirect(url_for("views.lote", id_compra=id_compra))
+
+    nombre_prov = f.get("proveedor_nuevo", "").strip()
+    if nombre_prov:
+        proveedor = Proveedor(nombre=nombre_prov, telefono=f.get("telefono", "").strip() or None)
+        db.session.add(proveedor)
+        db.session.flush()
+    else:
+        proveedor = db.session.get(Proveedor, int(f.get("proveedor") or 0))
+
+    if proveedor is None:
+        db.session.rollback()
+        flash("Selecciona un proveedor válido o ingresa uno nuevo.", "error")
+        return redirect(url_for("views.lote", id_compra=id_compra))
+
+    eliminadas = {int(x) for x in f.getlist("eliminar_variante") if x.isdigit()}
+    renglones_finales = {}
+
+    for id_orig, id_var, cant, costo in zip(
+        f.getlist("item_id_variante"),
+        f.getlist("item_variante"),
+        f.getlist("item_cantidad"),
+        f.getlist("item_costo"),
+    ):
+        orig_int = int(id_orig) if id_orig and id_orig.isdigit() else None
+        if orig_int is not None and orig_int in eliminadas:
+            continue
+        try:
+            var_int = int(id_var)
+            cant_int = int(cant)
+            costo_dec = Decimal(costo)
+            if var_int <= 0 or cant_int <= 0 or costo_dec <= 0:
+                raise ValueError
+        except (ValueError, ArithmeticError):
+            db.session.rollback()
+            flash("Revisa las prendas existentes: variante, piezas (> 0) y costo (> 0) son obligatorios.", "error")
+            return redirect(url_for("views.lote", id_compra=id_compra))
+
+        if db.session.get(Variante, var_int) is None:
+            db.session.rollback()
+            flash("Una de las prendas seleccionadas no existe.", "error")
+            return redirect(url_for("views.lote", id_compra=id_compra))
+
+        if var_int in renglones_finales:
+            prev_cant, _ = renglones_finales[var_int]
+            renglones_finales[var_int] = (prev_cant + cant_int, costo_dec)
+        else:
+            renglones_finales[var_int] = (cant_int, costo_dec)
+
+    for id_var, cant, costo in zip(
+        f.getlist("nueva_variante"),
+        f.getlist("nueva_cantidad"),
+        f.getlist("nueva_costo"),
+    ):
+        if not id_var and not cant and not costo:
+            continue
+        try:
+            var_int = int(id_var)
+            cant_int = int(cant)
+            costo_dec = Decimal(costo)
+            if var_int <= 0 or cant_int <= 0 or costo_dec <= 0:
+                raise ValueError
+        except (ValueError, ArithmeticError):
+            db.session.rollback()
+            flash("En las prendas nuevas indica variante, piezas (> 0) y costo (> 0).", "error")
+            return redirect(url_for("views.lote", id_compra=id_compra))
+
+        if db.session.get(Variante, var_int) is None:
+            db.session.rollback()
+            flash("La prenda nueva seleccionada no existe.", "error")
+            return redirect(url_for("views.lote", id_compra=id_compra))
+
+        if var_int in renglones_finales:
+            prev_cant, _ = renglones_finales[var_int]
+            renglones_finales[var_int] = (prev_cant + cant_int, costo_dec)
+        else:
+            renglones_finales[var_int] = (cant_int, costo_dec)
+
+    if not renglones_finales:
+        db.session.rollback()
+        flash("El lote debe conservar al menos una prenda. Si deseas anularlo, usa Cancelar lote.", "error")
+        return redirect(url_for("views.lote", id_compra=id_compra))
+
+    lote.referencia = referencia[:60]
+    lote.fecha = fecha_pedido
+    lote.id_proveedor = proveedor.id_proveedor
+
+    for det in list(lote.detalles):
+        db.session.delete(det)
+    db.session.flush()
+
+    for var_int, (cant_int, costo_dec) in renglones_finales.items():
+        lote.detalles.append(
+            DetalleCompra(id_variante=var_int, cantidad=cant_int, costo_unitario=costo_dec)
+        )
+
+    _recalcular_total_lote(lote)
+    db.session.commit()
+    flash(f"{lote.referencia} actualizado (${lote.total:,.2f} · {lote.piezas} piezas).", "ok")
+    return redirect(url_for("views.lote", id_compra=id_compra))
 
 
 @bp.route("/lotes/<int:id_compra>/recibir", methods=["POST"])
