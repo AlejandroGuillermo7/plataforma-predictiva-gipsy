@@ -76,5 +76,11 @@
       </tbody>
     </table>
   </div>
+
+  <div class="pagination-bar">
+    <div class="kpi-meta">{{ paginacion.total }} importaciones en total</div>
+    <form method="get" class="inline-form"><label class="field">Filas<select name="por_pagina" class="rows-select" onchange="this.form.submit()">{% for n in (10,25,50,100) %}<option value="{{ n }}" {{ 'selected' if por_pagina==n }}>{{ n }}</option>{% endfor %}</select></label></form>
+    {% if paginacion.pages > 1 %}<div class="pagination-actions">{% if paginacion.has_prev %}<a href="{{ url_for('views.importar', pagina=paginacion.prev_num, por_pagina=por_pagina) }}">‹</a>{% endif %}<span class="active">{{ paginacion.page }}</span>{% if paginacion.has_next %}<a href="{{ url_for('views.importar', pagina=paginacion.next_num, por_pagina=por_pagina) }}">›</a>{% endif %}</div>{% endif %}
+  </div>
 </div>
 {% endblock %}

@@ -59,7 +59,7 @@
   </div>
   <div class="table-wrap">
     <table class="data-table">
-      <thead><tr><th>Folio</th><th>Lote</th><th>Proveedor</th><th>Pedido</th><th class="cell-right">Piezas</th><th class="cell-right">Total</th><th class="cell-right">Saldo</th><th>Estado</th><th></th></tr></thead>
+      <thead><tr><th>Folio</th><th>Lote</th><th>Proveedor</th><th>Pedido</th><th class="cell-right">Piezas</th><th class="cell-right">Total</th><th class="cell-right">Saldo</th><th>Estado</th><th>Modificar</th><th>Detalle</th></tr></thead>
       <tbody>
         {% for c in lista %}
         <tr>
@@ -71,13 +71,18 @@
           <td class="cell-right">{{ c.total | dinero }}</td>
           <td class="cell-right">{{ (c.saldo if c.estado != 'Cancelado' else 0) | dinero }}</td>
           <td><span class="badge {{ color[c.estado] }}">{{ c.estado }}</span></td>
-          <td><a class="card-link" href="{{ url_for('views.lote', id_compra=c.id_compra) }}">Abrir</a></td>
+          <td>{% if c.estado == 'Pendiente' %}<a class="button secondary small" href="{{ url_for('views.lote', id_compra=c.id_compra) }}#editar">Modificar</a>{% else %}<span class="kpi-meta">No editable</span>{% endif %}</td>
         </tr>
         {% else %}
-        <tr><td colspan="9" class="empty-state">Aún no hay lotes registrados.</td></tr>
+        <tr><td colspan="10" class="empty-state">Aún no hay lotes registrados.</td></tr>
         {% endfor %}
       </tbody>
     </table>
+  </div>
+  <div class="pagination-bar">
+    <div class="kpi-meta">{{ paginacion.total }} lotes en total</div>
+    <form method="get" class="inline-form"><input type="hidden" name="estado" value="{{ estado }}"><label class="field">Filas<select name="por_pagina" class="rows-select" onchange="this.form.submit()">{% for n in (10,25,50,100) %}<option value="{{ n }}" {{ 'selected' if por_pagina==n }}>{{ n }}</option>{% endfor %}</select></label></form>
+    {% if paginacion.pages > 1 %}<div class="pagination-actions">{% if paginacion.has_prev %}<a href="{{ url_for('views.lotes', pagina=paginacion.prev_num, por_pagina=por_pagina, estado=estado) }}">‹</a>{% endif %}<span class="active">{{ paginacion.page }}</span>{% if paginacion.has_next %}<a href="{{ url_for('views.lotes', pagina=paginacion.next_num, por_pagina=por_pagina, estado=estado) }}">›</a>{% endif %}</div>{% endif %}
   </div>
 </div>
 {% endblock %}

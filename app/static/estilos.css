@@ -656,6 +656,138 @@ button.soft {
   font-size: 0.75rem;
 }
 
+.pagination-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-top: 16px;
+  flex-wrap: wrap;
+}
+
+.pagination-actions {
+  display: flex;
+  gap: 7px;
+  align-items: center;
+}
+
+.pagination-actions a,
+.pagination-actions span {
+  min-width: 38px;
+  height: 38px;
+  display: grid;
+  place-items: center;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: #fff;
+  color: var(--text);
+  font-weight: 700;
+}
+
+.pagination-actions .active {
+  background: var(--accent-soft);
+  color: var(--accent-dark);
+  border-color: rgba(181, 72, 108, .25);
+}
+
+.rows-select {
+  min-width: 82px !important;
+  width: auto !important;
+}
+
+.dialog {
+  border: 0;
+  border-radius: 20px;
+  padding: 0;
+  width: min(760px, calc(100% - 32px));
+  max-height: 90vh;
+  box-shadow: 0 24px 70px rgba(36, 31, 29, .28);
+}
+
+.dialog::backdrop {
+  background: rgba(36, 31, 29, .52);
+  backdrop-filter: blur(4px);
+}
+
+.dialog-card {
+  padding: 22px;
+}
+
+.dialog-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 18px;
+}
+
+.dialog-head h2 {
+  margin: 0;
+}
+
+.dialog-close {
+  width: 38px;
+  height: 38px;
+  border-radius: 50%;
+  padding: 0;
+  background: #f1efee;
+  color: var(--text);
+  box-shadow: none;
+}
+
+.ticket-modal {
+  max-width: 620px;
+}
+
+.ticket-resumen {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 10px;
+  margin: 16px 0;
+}
+
+.ticket-total {
+  border-top: 2px solid var(--text);
+  padding-top: 14px;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+
+.ticket-total strong {
+  font-size: 1.45rem;
+}
+
+.cell-center {
+  text-align: center !important;
+}
+
+.checkbox input {
+  width: 18px;
+  height: 18px;
+  accent-color: var(--accent);
+}
+
+@media print {
+  .sidebar,
+  .page-actions,
+  .no-print,
+  .dialog-close {
+    display: none !important;
+  }
+  .main-panel {
+    padding: 0 !important;
+  }
+  .dialog {
+    position: static !important;
+    box-shadow: none !important;
+    width: 100% !important;
+  }
+  .dialog::backdrop {
+    display: none;
+  }
+}
+
 @media (max-width: 980px) {
   .app-shell { display: block; }
   .sidebar {

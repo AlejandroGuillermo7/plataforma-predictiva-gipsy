@@ -151,13 +151,16 @@ def inventario():
     }
 
     pagina = max(request.args.get("pagina", 1, type=int), 1)
+    por_pagina = request.args.get("por_pagina", POR_PAGINA_INVENTARIO, type=int)
+    if por_pagina not in (10, 25, 50, 100):
+        por_pagina = POR_PAGINA_INVENTARIO
     paginacion = q.order_by(Producto.modelo, Talla.id_talla, Color.nombre).paginate(
-        page=pagina, per_page=POR_PAGINA_INVENTARIO, error_out=False
+        page=pagina, per_page=por_pagina, error_out=False
     )
     filtros_activos = {k: v for k, v in filtros.items() if v}
 
     return render_template(
-        "inventario.html",
+        "inventario_fixed.html",
         variantes=paginacion.items,
         paginacion=paginacion,
         filtros=filtros,
@@ -217,16 +220,82 @@ def nuevo_producto():
     return redirect(url_for("views.inventario"))
 
 
-# -------------------------------------------------------------------- ventas
+@bp.route("/inventario/<int:id_variante>/modificar", methods=["POST"])
+@requiere_rol("Administrador")
+def modificar_variante_inventario(id_variante):
+    v = db.get_or_404(Variante, id_variante)
+    try:
+        precio = Decimal(request.form["precio"])
+        costo = Decimal(request.form["costo"])
+        minimo = int(request.form["stock_minimo"])
+        stock = int(request.form.get("stock", v.stock))
+        if precio <= costo or costo <= 0 or minimo < 0 or stock < 0:
+            raise ValueError
+        v.precio_venta, v.costo, v.stock_minimo, v.stock = precio, costo, minimo, stock
+        db.session.commit()
+        flash(f"{v.etiqueta} actualizado.", "ok")
+    except (KeyError, ValueError, ArithmeticError):
+        db.session.rollback()
+        flash("Revisa precio, costo, stock mínimo y stock.", "error")
+    return redirect(url_for("views.inventario", pagina=request.args.get("pagina"),
+                        por_pagina=request.args.get("por_pagina")))
+
+
+@bp.route("/inventario/lote/modificar", methods=["POST"])
+@requiere_rol("Administrador")
+def modificar_lote_inventario():
+    ids = [int(x) for x in request.form.getlist("ids") if x.isdigit()]
+    if not ids:
+        flash("Selecciona al menos una variante.", "error")
+        return redirect(url_for("views.inventario"))
+    try:
+        precio = Decimal(request.form["precio"]) if request.form.get("precio") else None
+        costo = Decimal(request.form["costo"]) if request.form.get("costo") else None
+        minimo = int(request.form["stock_minimo"]) if request.form.get("stock_minimo") else None
+        ajuste = int(request.form["ajuste_stock"] or 0)
+        modo = request.form.get("modo_stock", "establecer")
+        if precio is not None and precio <= 0:
+            raise ValueError
+        if costo is not None and costo <= 0:
+            raise ValueError
+        if minimo is not None and minimo < 0:
+            raise ValueError
+        for id_variante in ids:
+            v = db.session.get(Variante, id_variante)
+            if not v:
+                continue
+            if precio is not None:
+                v.precio_venta = precio
+            if costo is not None:
+                v.costo = costo
+            if minimo is not None:
+                v.stock_minimo = minimo
+            if ajuste:
+                v.stock = max(0, v.stock + ajuste) if modo == "sumar" else max(0, ajuste)
+            if v.precio_venta <= v.costo:
+                raise ValueError
+        db.session.commit()
+        flash(f"Se modificaron {len(ids)} variantes en lote.", "ok")
+    except (ValueError, ArithmeticError):
+        db.session.rollback()
+        flash("Revisa los valores; el precio de venta debe ser mayor al costo.", "error")
+    return redirect(url_for("views.inventario"))
+
+
+# ------------------------------------------------------------------ ventas
 @bp.route("/ventas")
 @requiere_rol("Vendedor", "Gerente")
 def ventas():
     """Pantalla 5: registro de ventas y últimas ventas del sistema."""
     variantes = (Variante.query.join(Producto).filter(Variante.stock > 0)
                  .order_by(Producto.modelo).all())
-    recientes = (Venta.query.filter_by(origen="Sistema")
-                 .order_by(Venta.fecha.desc()).limit(15).all())
-    return render_template("ventas.html", variantes=variantes, recientes=recientes)
+    pagina = max(request.args.get("pagina", 1, type=int), 1)
+    por_pagina = request.args.get("por_pagina", 15, type=int)
+    if por_pagina not in (10, 25, 50, 100): por_pagina = 15
+    paginacion = (Venta.query.filter_by(origen="Sistema")
+                  .order_by(Venta.fecha.desc()).paginate(page=pagina, per_page=por_pagina, error_out=False))
+    return render_template("ventas.html", variantes=variantes, recientes=paginacion.items,
+                           paginacion=paginacion, por_pagina=por_pagina)
 
 
 @bp.route("/ventas/nueva", methods=["POST"])
@@ -293,7 +362,13 @@ def usuarios():
             db.session.commit()
             flash(f"Usuario {u.usuario} creado.", "ok")
         return redirect(url_for("views.usuarios"))
-    return render_template("usuarios.html", usuarios=Usuario.query.order_by(Usuario.nombre).all(),
+    pagina = max(request.args.get("pagina", 1, type=int), 1)
+    por_pagina = request.args.get("por_pagina", 15, type=int)
+    if por_pagina not in (10, 25, 50, 100): por_pagina = 15
+    paginacion = Usuario.query.order_by(Usuario.nombre).paginate(page=pagina, per_page=por_pagina,
+                                                                  error_out=False)
+    return render_template("usuarios.html", usuarios=paginacion.items,
+                           paginacion=paginacion, por_pagina=por_pagina,
                            roles=Rol.query.all())
 
 
@@ -307,6 +382,35 @@ def cambiar_estado(id_usuario):
     else:
         u.activo = not u.activo
         db.session.commit()
+    return redirect(url_for("views.usuarios"))
+
+
+@bp.route("/usuarios/<int:id_usuario>/editar", methods=["POST"])
+@requiere_rol("Administrador")
+def editar_usuario(id_usuario):
+    u = db.get_or_404(Usuario, id_usuario)
+    f = request.form
+    nombre = f.get("nombre", "").strip()
+    usuario = f.get("usuario", "").strip()
+    contrasena = f.get("contrasena", "")
+    try:
+        id_rol = int(f["rol"])
+    except (KeyError, ValueError):
+        flash("Selecciona un rol válido.", "error")
+        return redirect(url_for("views.usuarios"))
+    existente = Usuario.query.filter(Usuario.usuario == usuario, Usuario.id_usuario != u.id_usuario).first()
+    if not nombre or not usuario:
+        flash("Nombre y usuario son obligatorios.", "error")
+    elif existente:
+        flash("Ese nombre de usuario ya está en uso.", "error")
+    elif contrasena and len(contrasena) < 6:
+        flash("La nueva contraseña debe tener al menos 6 caracteres.", "error")
+    else:
+        u.nombre, u.usuario, u.id_rol = nombre, usuario, id_rol
+        if contrasena:
+            u.set_contrasena(contrasena)
+        db.session.commit()
+        flash(f"Usuario {u.usuario} actualizado.", "ok")
     return redirect(url_for("views.usuarios"))
 
 
@@ -331,7 +435,14 @@ def importar():
                 db.session.rollback()
                 flash(f"No se pudo importar el archivo: {error}", "error")
     historial = Importacion.query.order_by(Importacion.fecha.desc()).limit(10).all()
-    return render_template("importar.html", resumen=resumen, historial=historial,
+    pagina = max(request.args.get("pagina", 1, type=int), 1)
+    por_pagina = request.args.get("por_pagina", 15, type=int)
+    if por_pagina not in (10, 25, 50, 100): por_pagina = 15
+    paginacion = Importacion.query.order_by(Importacion.fecha.desc()).paginate(page=pagina,
+                                                                               per_page=por_pagina,
+                                                                               error_out=False)
+    return render_template("importar.html", resumen=resumen, historial=paginacion.items,
+                           paginacion=paginacion, por_pagina=por_pagina,
                            columnas=importador.COLUMNAS)
 
 
@@ -344,8 +455,32 @@ def predicciones():
     avisos_pred = (Notificacion.query.filter(Notificacion.id_usuario == current_user.id_usuario,
                                              Notificacion.tipo.in_((avisos.PREDICCION, avisos.DESABASTO)))
                    .order_by(Notificacion.fecha.desc(), Notificacion.id_notificacion).limit(8).all())
-    return render_template("predicciones.html", periodo=periodo, filas=filas, avisos_pred=avisos_pred,
-                           rezagadas=baja_rotacion(), dias=DIAS_BAJA_ROTACION)
+    pagina = max(request.args.get("pagina", 1, type=int), 1)
+    por_pagina = request.args.get("por_pagina", 15, type=int)
+    if por_pagina not in (10, 25, 50, 100):
+        por_pagina = 15
+
+    def paginar(lista):
+        total = len(lista)
+        paginas = max((total + por_pagina - 1) // por_pagina, 1)
+        actual = min(pagina, paginas)
+        inicio = (actual - 1) * por_pagina
+        return lista[inicio:inicio + por_pagina], {
+            "page": actual,
+            "pages": paginas,
+            "total": total,
+            "has_prev": actual > 1,
+            "has_next": actual < paginas,
+            "prev_num": actual - 1,
+            "next_num": actual + 1,
+        }
+
+    filas_pagina, pag_filas = paginar(filas)
+    rezagadas_pagina, pag_rezagadas = paginar(baja_rotacion())
+    return render_template("predicciones.html", periodo=periodo, filas=filas_pagina,
+                           pag_filas=pag_filas, pag_rezagadas=pag_rezagadas,
+                           avisos_pred=avisos_pred, rezagadas=rezagadas_pagina,
+                           por_pagina=por_pagina, dias=DIAS_BAJA_ROTACION)
 
 
 @bp.route("/predicciones/actualizar", methods=["POST"])
@@ -386,9 +521,21 @@ def notificar_predicciones() -> None:
 def notificaciones():
     """Avisos del usuario. Mientras haya sin leer, el sistema lo trae aquí."""
     sin_leer = avisos.pendientes(current_user)
-    leidas = (Notificacion.query.filter_by(id_usuario=current_user.id_usuario, leida=True)
-              .order_by(Notificacion.fecha.desc()).limit(20).all())
-    return render_template("notificaciones.html", sin_leer=sin_leer, leidas=leidas,
+    leidas_q = (Notificacion.query.filter_by(id_usuario=current_user.id_usuario, leida=True)
+                .order_by(Notificacion.fecha.desc()))
+    pagina = max(request.args.get("pagina", 1, type=int), 1)
+    por_pagina = request.args.get("por_pagina", 15, type=int)
+    if por_pagina not in (10, 25, 50, 100): por_pagina = 15
+
+    inicio = (pagina - 1) * por_pagina
+    fin = inicio + por_pagina
+    sin_leer_pagina = sin_leer[inicio:fin]
+    leidas_pag = leidas_q.paginate(page=pagina, per_page=por_pagina, error_out=False)
+    return render_template("notificaciones.html", sin_leer=sin_leer_pagina,
+                           leidas=leidas_pag.items, pag_sin_leer={"page": pagina,
+                           "pages": max((len(sin_leer)+por_pagina-1)//por_pagina, 1),
+                           "total": len(sin_leer)}, pag_leidas=leidas_pag,
+                           por_pagina=por_pagina,
                            siguiente=request.args.get("siguiente", ""))
 
 
@@ -418,7 +565,11 @@ def _renglones_formulario(f):
 
 
 def _recalcular_total_lote(lote: Compra) -> None:
-    lote.total = sum((d.cantidad * d.costo_unitario for d in lote.detalles), Decimal(0))
+    lote.subtotal = sum((d.cantidad * d.costo_unitario for d in lote.detalles), Decimal(0))
+    lote.descuento = lote.descuento if lote.descuento is not None else Decimal(0)
+    if lote.descuento > lote.subtotal:
+        lote.descuento = lote.subtotal
+    lote.total = lote.subtotal - lote.descuento
 
 
 @bp.route("/lotes", methods=["GET", "POST"])
@@ -447,6 +598,7 @@ def lotes():
 
         referencia = f.get("referencia", "").strip() or f"Lote {date.today():%d/%m/%Y}"
         lote = Compra(referencia=referencia[:60], fecha=date.today(), estado="Pendiente",
+                      subtotal=0, descuento=0, tipo_descuento="Sin descuento",
                       id_proveedor=proveedor.id_proveedor, id_usuario=current_user.id_usuario, total=0)
         for id_var, (cant, costo) in renglones.items():
             lote.detalles.append(DetalleCompra(id_variante=id_var, cantidad=cant, costo_unitario=costo))
@@ -472,11 +624,19 @@ def lotes():
     q = Compra.query
     if estado:
         q = q.filter_by(estado=estado)
+    pagina = max(request.args.get("pagina", 1, type=int), 1)
+    por_pagina = request.args.get("por_pagina", 15, type=int)
+    if por_pagina not in (10, 25, 50, 100):
+        por_pagina = 15
+    paginacion = q.order_by(Compra.id_compra.desc()).paginate(page=pagina, per_page=por_pagina,
+                                                               error_out=False)
     return render_template(
         "lotes.html", renglones=renglones, estado=estado,
         variantes=Variante.query.join(Producto).order_by(Producto.modelo).all(),
         proveedores=Proveedor.query.order_by(Proveedor.nombre).all(),
-        lista=q.order_by(Compra.id_compra.desc()).limit(30).all(),
+        lista=paginacion.items,
+        paginacion=paginacion,
+        por_pagina=por_pagina,
         conteo=dict(db.session.query(Compra.estado, func.count()).group_by(Compra.estado).all()))
 
 
@@ -678,6 +838,38 @@ def pagar_lote(id_compra):
     return redirect(url_for("views.lote", id_compra=id_compra))
 
 
+@bp.route("/lotes/<int:id_compra>/descuento", methods=["POST"])
+@requiere_rol("Gerente")
+def aplicar_descuento_lote(id_compra):
+    lote = db.get_or_404(Compra, id_compra)
+    if lote.estado not in ("Pendiente", "Recibido"):
+        flash("No se puede modificar el importe de un lote cancelado o ya pagado.", "error")
+        return redirect(url_for("views.lote", id_compra=id_compra))
+    if lote.pagos:
+        flash("Aplica el descuento antes de registrar pagos parciales.", "error")
+        return redirect(url_for("views.lote", id_compra=id_compra))
+    try:
+        porcentaje = Decimal(request.form.get("porcentaje", "0") or "0")
+        if porcentaje < 0 or porcentaje > 100:
+            raise ValueError
+        subtotal = lote.subtotal if lote.subtotal is not None else Decimal(0)
+        if subtotal <= 0:
+            subtotal = sum((d.cantidad * d.costo_unitario for d in lote.detalles), Decimal(0))
+        lote.subtotal = subtotal
+        lote.descuento = subtotal * porcentaje / Decimal(100)
+        lote.tipo_descuento = request.form.get("tipo_descuento", "Descuento comercial").strip() or "Descuento comercial"
+        lote.total = subtotal - lote.descuento
+        db.session.commit()
+        if porcentaje:
+            flash(f"Descuento/pronto pago aplicado: {porcentaje:.2f}% · ahorro ${lote.descuento:,.2f}.", "ok")
+        else:
+            flash("Se eliminó el descuento del lote.", "ok")
+    except (ValueError, ArithmeticError):
+        db.session.rollback()
+        flash("El porcentaje de descuento debe estar entre 0 y 100.", "error")
+    return redirect(url_for("views.lote", id_compra=id_compra))
+
+
 # --------------------------------------------------------------------- pagos
 @bp.route("/pagos")
 @requiere_rol("Gerente")
@@ -696,7 +888,21 @@ def pagos():
                         "abiertos": [c for c in lotes_p if c.estado == "Recibido"]})
     historial = PagoProveedor.query.order_by(PagoProveedor.fecha.desc(),
                                              PagoProveedor.id_pago.desc()).limit(30).all()
-    return render_template("pagos.html", resumen=resumen, historial=historial,
+    pagina = max(request.args.get("pagina", 1, type=int), 1)
+    por_pagina = request.args.get("por_pagina", 15, type=int)
+    if por_pagina not in (10, 25, 50, 100): por_pagina = 15
+    total_resumen = len(resumen)
+    pages = max((total_resumen + por_pagina - 1) // por_pagina, 1)
+    pagina = min(pagina, pages)
+    inicio = (pagina - 1) * por_pagina
+    resumen_pagina = resumen[inicio:inicio + por_pagina]
+    historial_q = PagoProveedor.query.order_by(PagoProveedor.fecha.desc(), PagoProveedor.id_pago.desc())
+    historial_pag = historial_q.paginate(page=pagina, per_page=por_pagina, error_out=False)
+    return render_template("pagos.html", resumen=resumen_pagina, historial=historial_pag.items,
+                           pag_resumen={"page": pagina, "pages": pages, "total": total_resumen,
+                                        "has_prev": pagina > 1, "has_next": pagina < pages,
+                                        "prev_num": pagina - 1, "next_num": pagina + 1},
+                           pag_historial=historial_pag, por_pagina=por_pagina,
                            saldo_total=sum((r["saldo"] for r in resumen), Decimal(0)))
 
 
@@ -709,8 +915,14 @@ def precios():
     q = Variante.query.join(Producto).join(Talla)
     if modelo:
         q = q.filter(Producto.modelo.ilike(f"%{modelo}%"))
-    variantes = q.order_by(Producto.modelo, Talla.id_talla).all()
-    return render_template("precios.html", variantes=variantes, modelo=modelo)
+    pagina = max(request.args.get("pagina", 1, type=int), 1)
+    por_pagina = request.args.get("por_pagina", 15, type=int)
+    if por_pagina not in (10, 25, 50, 100): por_pagina = 15
+    paginacion = q.order_by(Producto.modelo, Talla.id_talla).paginate(page=pagina,
+                                                                        per_page=por_pagina,
+                                                                        error_out=False)
+    return render_template("precios.html", variantes=paginacion.items, paginacion=paginacion,
+                           por_pagina=por_pagina, modelo=modelo)
 
 
 @bp.route("/precios/<int:id_variante>", methods=["POST"])
@@ -753,7 +965,34 @@ def _periodo():
 def reportes():
     """Reporte de ventas, desglose de ganancia y pagos del periodo (HU10)."""
     desde, hasta = _periodo()
-    return render_template("reportes.html", r=reportes_mod.resumen_ventas(desde, hasta))
+    r = reportes_mod.resumen_ventas(desde, hasta)
+    pagina = max(request.args.get("pagina", 1, type=int), 1)
+    por_pagina = request.args.get("por_pagina", 15, type=int)
+    if por_pagina not in (10, 25, 50, 100):
+        por_pagina = 15
+
+    def pagina_simple(lista):
+        total = len(lista)
+        pages = max((total + por_pagina - 1) // por_pagina, 1)
+        actual = min(pagina, pages)
+        inicio = (actual - 1) * por_pagina
+        return lista[inicio:inicio + por_pagina], {"page": actual, "pages": pages,
+                                                   "total": total, "has_prev": actual > 1,
+                                                   "has_next": actual < pages,
+                                                   "prev_num": actual - 1,
+                                                   "next_num": actual + 1,
+                                                   "por_pagina": por_pagina}
+
+    categorias, pag_cat = pagina_simple(r["por_categoria"])
+    top, pag_top = pagina_simple(r["top"])
+    r["por_categoria"] = categorias
+    r["top"] = top
+    r["pag_categoria"] = pag_cat
+    r["pag_top"] = pag_top
+    r["por_pagina"] = por_pagina
+    r["desde_texto"] = desde.isoformat()
+    r["hasta_texto"] = hasta.isoformat()
+    return render_template("reportes.html", r=r)
 
 
 @bp.route("/reportes/pdf")

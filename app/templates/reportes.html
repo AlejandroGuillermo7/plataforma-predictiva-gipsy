@@ -37,6 +37,24 @@
       </tbody>
     </table>
   </div>
+  <div class="pagination-bar">
+    <div class="kpi-meta">{{ r.pag_categoria.total }} categorías en total</div>
+    <form method="get" class="inline-form">
+      <input type="hidden" name="desde" value="{{ r.desde_texto }}"><input type="hidden" name="hasta" value="{{ r.hasta_texto }}">
+      <label class="field">Filas<select name="por_pagina" class="rows-select" onchange="this.form.submit()">{% for n in (10,25,50,100) %}<option value="{{ n }}" {{ 'selected' if r.por_pagina==n }}>{{ n }}</option>{% endfor %}</select></label>
+    </form>
+  </div>
+  {% if r.pag_categoria.pages > 1 %}
+  <div class="pagination-actions">
+    {% if r.pag_categoria.has_prev %}
+    <a href="{{ url_for('views.reportes', desde=r.desde_texto, hasta=r.hasta_texto, pagina=r.pag_categoria.prev_num, por_pagina=r.por_pagina) }}">‹</a>
+    {% endif %}
+    <span class="active">{{ r.pag_categoria.page }}</span>
+    {% if r.pag_categoria.has_next %}
+    <a href="{{ url_for('views.reportes', desde=r.desde_texto, hasta=r.hasta_texto, pagina=r.pag_categoria.next_num, por_pagina=r.por_pagina) }}">›</a>
+    {% endif %}
+  </div>
+  {% endif %}
 </div>
 
 <div class="panel-card">
@@ -49,6 +67,10 @@
         {% else %}<tr><td colspan="4" class="empty-state">Sin ventas en el periodo.</td></tr>{% endfor %}
       </tbody>
     </table>
+  </div>
+  <div class="pagination-bar">
+    <div class="kpi-meta">{{ r.pag_top.total }} prendas en total</div>
+    {% if r.pag_top.pages > 1 %}<div class="pagination-actions">{% if r.pag_top.has_prev %}<a href="{{ url_for('views.reportes', desde=r.desde_texto, hasta=r.hasta_texto, pagina=r.pag_top.prev_num, por_pagina=r.por_pagina) }}">‹</a>{% endif %}<span class="active">{{ r.pag_top.page }}</span>{% if r.pag_top.has_next %}<a href="{{ url_for('views.reportes', desde=r.desde_texto, hasta=r.hasta_texto, pagina=r.pag_top.next_num, por_pagina=r.por_pagina) }}">›</a>{% endif %}</div>{% endif %}
   </div>
 </div>
 {% endblock %}

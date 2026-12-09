@@ -1,0 +1,74 @@
+{% extends "base.html" %}
+{% block titulo %}Compras y lotes{% endblock %}
+{% block contenido %}
+<div class="page-top">
+  <div>
+    <h1 class="page-title">Compras y lotes</h1>
+    <p class="page-subtitle">Registra entradas de mercancía y genera tickets de pago.</p>
+  </div>
+  <div class="page-actions"><button type="button" onclick="document.getElementById('compra-modal').showModal()">Nueva compra</button></div>
+</div>
+
+<div class="panel-card">
+  <div class="panel-head"><h2>Historial de tickets</h2></div>
+  <div class="table-wrap">
+    <table class="data-table">
+      <thead><tr><th>Ticket</th><th>Fecha</th><th>Proveedor</th><th>Usuario</th><th>Tipo</th><th class="cell-right">Subtotal</th><th class="cell-right">Descuento</th><th class="cell-right">Total</th><th>Estado</th><th></th></tr></thead>
+      <tbody>
+      {% for c in compras %}
+      <tr>
+        <td><strong>#{{ c.id_compra }}</strong></td><td>{{ c.fecha.strftime('%d/%m/%Y') }}</td><td>{{ c.proveedor.nombre }}</td><td>{{ c.usuario.nombre }}</td><td>{{ c.tipo_pago }}</td>
+        <td class="cell-right">{{ c.subtotal | dinero }}</td><td class="cell-right">{{ c.descuento | dinero }}</td><td class="cell-right"><strong>{{ c.total | dinero }}</strong></td>
+        <td><span class="badge {{ 'ok' if c.estado_pago == 'Pagado' else 'alert' }}">{{ c.estado_pago }}</span></td>
+        <td><a class="button secondary small" href="{{ url_for('views.compras', ticket=c.id_compra) }}">Ver ticket</a></td>
+      </tr>
+      {% else %}<tr><td colspan="10" class="empty-state">Todavía no hay compras registradas.</td></tr>{% endfor %}
+      </tbody>
+    </table>
+  </div>
+  <div class="pagination-bar">
+    <div class="kpi-meta">{{ paginado.total }} tickets en total</div>
+    <form method="get" class="inline-form"><label class="field">Filas<select class="rows-select" name="por_pagina" onchange="this.form.submit()"><option value="10" {{ 'selected' if por_pagina==10 }}>10</option><option value="25" {{ 'selected' if por_pagina==25 }}>25</option><option value="50" {{ 'selected' if por_pagina==50 }}>50</option><option value="100" {{ 'selected' if por_pagina==100 }}>100</option></select></label></form>
+    <div class="pagination-actions">{% if paginado.has_prev %}<a href="{{ url_for('views.compras', pagina=paginado.page-1, por_pagina=por_pagina) }}">‹</a>{% endif %}<span class="active">{{ paginado.page }}</span>{% if paginado.has_next %}<a href="{{ url_for('views.compras', pagina=paginado.page+1, por_pagina=por_pagina) }}">›</a>{% endif %}</div>
+  </div>
+</div>
+
+<dialog class="dialog" id="compra-modal">
+  <form method="post" action="{{ url_for('views.nueva_compra') }}" class="dialog-card">
+    <div class="dialog-head"><h2>Registrar compra por lote</h2><button type="button" class="dialog-close" onclick="this.closest('dialog').close()">×</button></div>
+    <div class="form-grid">
+      <label class="field">Proveedor<select name="proveedor" required>{% for p in proveedores %}<option value="{{ p.id_proveedor }}">{{ p.nombre }}</option>{% endfor %}</select></label>
+      <label class="field">Tipo de pago<select name="tipo_pago"><option>Crédito</option><option>Contado</option></select></label>
+      <label class="field">Descuento / pronto pago (%)<input name="descuento" type="number" min="0" max="100" step="0.01" value="0"></label>
+    </div>
+    <h3>Prendas del lote</h3>
+    {% for i in range(5) %}
+    <div class="form-grid">
+      <label class="field" style="grid-column:span 2">Variante<select name="variante"><option value="">—</option>{% for v in variantes %}<option value="{{ v.id_variante }}">{{ v.etiqueta }} · costo {{ v.costo | dinero }}</option>{% endfor %}</select></label>
+      <label class="field">Cantidad<input name="cantidad" type="number" min="0" value="0"></label>
+      <label class="field">Costo unitario<input name="costo" type="number" min="0" step="0.01" value="0"></label>
+    </div>
+    {% endfor %}
+    <div class="toolbar"><div class="kpi-meta">El costo registrado actualiza el costo de cada variante.</div><button type="submit">Crear compra y ticket</button></div>
+  </form>
+</dialog>
+
+{% if ticket %}
+<dialog class="dialog ticket" id="ticket-modal">
+  <div class="dialog-card">
+    <div class="dialog-head"><h2>Ticket de pago #{{ ticket.id_compra }}</h2><button type="button" class="dialog-close no-print" onclick="this.closest('dialog').close()">×</button></div>
+    <div class="ticket-meta">
+      <div><span class="kpi-meta">Fecha</span><strong>{{ ticket.fecha.strftime('%d/%m/%Y') }}</strong></div>
+      <div><span class="kpi-meta">Proveedor</span><strong>{{ ticket.proveedor.nombre }}</strong></div>
+      <div><span class="kpi-meta">Tipo de pago</span><strong>{{ ticket.tipo_pago }}</strong></div>
+      <div><span class="kpi-meta">Estado</span><strong>{{ ticket.estado_pago }}</strong></div>
+    </div>
+    <div class="table-wrap"><table class="data-table"><thead><tr><th>Prenda</th><th>Cantidad</th><th class="cell-right">Costo</th><th class="cell-right">Importe</th></tr></thead><tbody>{% for d in ticket.detalles %}<tr><td>{{ d.variante.etiqueta }}</td><td>{{ d.cantidad }}</td><td class="cell-right">{{ d.costo_unitario | dinero }}</td><td class="cell-right">{{ (d.costo_unitario*d.cantidad) | dinero }}</td></tr>{% endfor %}</tbody></table></div>
+    <div class="summary-grid"><div class="summary-chip"><span>Subtotal</span><strong>{{ ticket.subtotal | dinero }}</strong></div><div class="summary-chip"><span>Descuento</span><strong>{{ ticket.descuento | dinero }}</strong></div></div>
+    <div class="ticket-total"><span>Total a pagar</span><strong>{{ ticket.total | dinero }}</strong></div>
+    <div class="toolbar no-print"><form method="post" action="{{ url_for('views.cambiar_estado_compra', id_compra=ticket.id_compra) }}"><button class="secondary" type="submit">{{ 'Marcar pendiente' if ticket.estado_pago=='Pagado' else 'Marcar pagado' }}</button></form><button type="button" onclick="window.print()">Imprimir ticket</button></div>
+  </div>
+</dialog>
+<script>document.getElementById('ticket-modal').showModal();</script>
+{% endif %}
+{% endblock %}

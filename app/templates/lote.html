@@ -19,6 +19,8 @@
       <form method="post" action="{{ url_for('views.recibir_lote', id_compra=lote.id_compra) }}"><button type="submit">Marcar como recibido</button></form>
       <form method="post" action="{{ url_for('views.cancelar_lote', id_compra=lote.id_compra) }}"><button type="submit" class="secondary">Cancelar lote</button></form>
     {% endif %}
+    {% if lote.estado in ('Pendiente','Recibido') and not lote.pagos %}<button type="button" class="secondary" id="btn-descuento-lote">Descuento / pronto pago</button>{% endif %}
+    <button type="button" class="secondary no-print" id="btn-ticket-lote">Ver ticket de compra</button>
     <a class="card-link" href="{{ url_for('views.lotes') }}">Volver a lotes</a>
   </div>
 </div>
@@ -261,4 +263,39 @@
     </table>
   </div>
 </div>
+
+<dialog class="dialog ticket-modal" id="modal-descuento-lote">
+  <form method="post" action="{{ url_for('views.aplicar_descuento_lote', id_compra=lote.id_compra) }}" class="dialog-card">
+    <div class="dialog-head"><h2>Descuento o pronto pago</h2><button type="button" class="dialog-close" onclick="this.closest('dialog').close()">×</button></div>
+    <div class="form-grid">
+      <label class="field">Tipo<select name="tipo_descuento"><option>Pronto pago</option><option>Descuento comercial</option><option>Promoción por volumen</option></select></label>
+      <label class="field">Porcentaje<input name="porcentaje" type="number" min="0" max="100" step="0.01" value="{{ '%.2f'|format((lote.descuento/lote.subtotal*100) if lote.subtotal else 0) }}" required></label>
+    </div>
+    <div class="toolbar"><span class="kpi-meta">Subtotal: {{ lote.subtotal if lote.subtotal else lote.total | dinero }}</span><button type="submit">Aplicar descuento</button></div>
+  </form>
+</dialog>
+
+<dialog class="dialog ticket-modal" id="modal-ticket-lote">
+  <div class="dialog-card">
+    <div class="dialog-head"><h2>Ticket de compra #{{ lote.id_compra }}</h2><button type="button" class="dialog-close no-print" onclick="this.closest('dialog').close()">×</button></div>
+    <div class="kpi-meta">{{ lote.referencia }} · {{ lote.fecha.strftime('%d/%m/%Y') }}</div>
+    <div class="ticket-resumen">
+      <div class="summary-chip"><span>Proveedor</span><strong>{{ lote.proveedor.nombre }}</strong></div>
+      <div class="summary-chip"><span>Estado</span><strong>{{ lote.estado }}</strong></div>
+      <div class="summary-chip"><span>Piezas</span><strong>{{ lote.piezas }}</strong></div>
+    </div>
+    <div class="table-wrap"><table class="data-table"><thead><tr><th>Prenda</th><th>Piezas</th><th>Costo</th><th>Subtotal</th></tr></thead><tbody>{% for d in lote.detalles %}<tr><td>{{ d.variante.etiqueta }}</td><td>{{ d.cantidad }}</td><td>{{ d.costo_unitario | dinero }}</td><td>{{ (d.cantidad*d.costo_unitario) | dinero }}</td></tr>{% endfor %}</tbody></table></div>
+    <div class="summary-grid">
+      <div class="summary-chip"><span>Subtotal</span><strong>{{ (lote.subtotal if lote.subtotal else lote.total) | dinero }}</strong></div>
+      <div class="summary-chip"><span>{{ lote.tipo_descuento if lote.tipo_descuento else 'Descuento' }}</span><strong>{{ lote.descuento | dinero }}</strong></div>
+      <div class="summary-chip"><span>Pagado</span><strong>{{ lote.pagado | dinero }}</strong></div>
+    </div>
+    <div class="ticket-total"><span>Total del lote</span><strong>{{ lote.total | dinero }}</strong></div>
+    <div class="toolbar no-print"><span class="kpi-meta">Saldo: {{ lote.saldo | dinero }}</span><button type="button" onclick="window.print()">Imprimir ticket</button></div>
+  </div>
+</dialog>
+<script>
+document.getElementById('btn-descuento-lote')?.addEventListener('click',()=>document.getElementById('modal-descuento-lote').showModal());
+document.getElementById('btn-ticket-lote')?.addEventListener('click',()=>document.getElementById('modal-ticket-lote').showModal());
+</script>
 {% endblock %}

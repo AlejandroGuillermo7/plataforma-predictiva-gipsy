@@ -65,11 +65,18 @@
       <span class="kpi-meta">Página {{ paginacion.page }} de {{ paginacion.pages }}</span>
     {% endif %}
   </div>
+  {% if current_user.rol.nombre == 'Administrador' %}
+  <div class="toolbar">
+    <span class="kpi-meta">Selecciona varias filas para aplicar cambios juntos.</span>
+    <button type="button" class="secondary" onclick="abrirModalLoteInventario()">Modificar seleccionadas</button>
+  </div>
+  {% endif %}
 
   <div class="table-wrap">
     <table class="data-table">
       <thead>
         <tr>
+          {% if current_user.rol.nombre == 'Administrador' %}<th><input type="checkbox" id="chk-todas" aria-label="Seleccionar todas"></th>{% endif %}
           <th>Modelo</th>
           <th>Descripción</th>
           <th>Categoría</th>
@@ -77,11 +84,22 @@
           <th>Color</th>
           <th class="cell-right">Precio</th>
           <th class="cell-right">Stock</th>
+          {% if current_user.rol.nombre == 'Administrador' %}
+          <th class="cell-center">Modificar</th>
+          {% endif %}
         </tr>
       </thead>
       <tbody>
         {% for v in variantes %}
         <tr>
+          {% if current_user.rol.nombre == 'Administrador' %}
+          <td class="cell-center">
+            <label class="checkbox">
+              <input type="checkbox" class="fila-seleccionada" value="{{ v.id_variante }}">
+              <span></span>
+            </label>
+          </td>
+          {% endif %}
           <td>{{ v.producto.modelo }}</td>
           <td>{{ v.producto.descripcion or '' }}</td>
           <td>{{ v.producto.categoria.nombre }}</td>
@@ -97,6 +115,11 @@
               {{ v.stock }}
             {% endif %}
           </td>
+          {% if current_user.rol.nombre == 'Administrador' %}
+          <td class="cell-center">
+            <button type="button" class="secondary small" onclick="abrirModalVariante('{{ v.id_variante }}')">Modificar</button>
+          </td>
+          {% endif %}
         </tr>
         {% else %}
         <tr><td colspan="7" class="empty-state">No hay prendas con esos filtros.</td></tr>
@@ -104,33 +127,28 @@
       </tbody>
     </table>
   </div>
-
-  {% if paginacion.pages > 1 %}
-  <div class="page-actions" style="margin-top:16px;justify-content:space-between;align-items:center">
-    <div class="page-actions">
-      {% if paginacion.has_prev %}
-        <a class="card-link" href="{{ url_for('views.inventario', pagina=paginacion.prev_num, **filtros_activos) }}">← Anterior</a>
-      {% endif %}
-
-      {% for num in paginacion.iter_pages(left_edge=1, right_edge=1, left_current=2, right_current=2) %}
-        {% if num %}
-          {% if num == paginacion.page %}
-            <button type="button" disabled>{{ num }}</button>
-          {% else %}
-            <a class="card-link" href="{{ url_for('views.inventario', pagina=num, **filtros_activos) }}">{{ num }}</a>
-          {% endif %}
-        {% else %}
-          <span>…</span>
-        {% endif %}
-      {% endfor %}
-
-      {% if paginacion.has_next %}
-        <a class="card-link" href="{{ url_for('views.inventario', pagina=paginacion.next_num, **filtros_activos) }}">Siguiente →</a>
-      {% endif %}
-    </div>
-  </div>
-  {% endif %}
 </div>
+
+<div class="pagination-bar">
+    <div class="kpi-meta">{{ paginacion.total }} variantes en total</div>
+    <form method="get" class="inline-form">
+      {% for k,v in filtros.items() %}{% if v %}<input type="hidden" name="{{ k }}" value="{{ v }}">{% endif %}{% endfor %}
+      <label class="field">Filas
+        <select name="por_pagina" class="rows-select" onchange="this.form.submit()">
+          {% for n in (10,25,50,100) %}<option value="{{ n }}" {{ 'selected' if por_pagina==n }}>{{ n }}</option>{% endfor %}
+        </select>
+      </label>
+    </form>
+    {% if paginacion.pages > 1 %}
+    <div class="pagination-actions">
+      {% if paginacion.has_prev %}<a href="{{ url_for('views.inventario', pagina=paginacion.prev_num, por_pagina=por_pagina, **filtros_activos) }}">‹</a>{% endif %}
+      {% for num in paginacion.iter_pages(left_edge=1,right_edge=1,left_current=1,right_current=1) %}
+        {% if num %}{% if num == paginacion.page %}<span class="active">{{ num }}</span>{% else %}<a href="{{ url_for('views.inventario', pagina=num, por_pagina=por_pagina, **filtros_activos) }}">{{ num }}</a>{% endif %}{% else %}<span>…</span>{% endif %}
+      {% endfor %}
+      {% if paginacion.has_next %}<a href="{{ url_for('views.inventario', pagina=paginacion.next_num, por_pagina=por_pagina, **filtros_activos) }}">›</a>{% endif %}
+    </div>
+    {% endif %}
+  </div>
 
 {% if current_user.rol.nombre == 'Administrador' %}
 <div class="panel-card">
@@ -160,5 +178,46 @@
     <button type="submit">Guardar</button>
   </form>
 </div>
+
+<dialog class="dialog" id="lote-inventario-modal">
+  <form method="post" action="{{ url_for('views.modificar_lote_inventario') }}" class="dialog-card" id="form-lote-inventario">
+    <div class="dialog-head"><h2>Modificar variantes seleccionadas</h2><button type="button" class="dialog-close" onclick="this.closest('dialog').close()">×</button></div>
+    <div id="ids-lote-inventario"></div>
+    <div class="form-grid">
+      <label class="field">Precio de venta<input name="precio" type="number" step="0.01" min="0.01" placeholder="Sin cambios"></label>
+      <label class="field">Costo de compra<input name="costo" type="number" step="0.01" min="0.01" placeholder="Sin cambios"></label>
+      <label class="field">Stock mínimo<input name="stock_minimo" type="number" min="0" placeholder="Sin cambios"></label>
+      <label class="field">Modo de stock<select name="modo_stock"><option value="establecer">Establecer cantidad</option><option value="sumar">Sumar / restar</option></select></label>
+      <label class="field">Stock o ajuste<input name="ajuste_stock" type="number" value="0"></label>
+    </div>
+    <div class="toolbar"><span class="kpi-meta">Deja los campos vacíos para conservar el valor actual.</span><button type="submit">Aplicar cambios</button></div>
+  </form>
+</dialog>
+
+{% for v in variantes %}
+<dialog class="dialog" id="variante-modal-{{ v.id_variante }}">
+  <form method="post" action="{{ url_for('views.modificar_variante_inventario', id_variante=v.id_variante) }}" class="dialog-card">
+    <div class="dialog-head"><h2>Modificar {{ v.etiqueta }}</h2><button type="button" class="dialog-close" onclick="this.closest('dialog').close()">×</button></div>
+    <div class="form-grid">
+      <label class="field">Precio de venta<input name="precio" type="number" step="0.01" min="0.01" value="{{ v.precio_venta }}" required></label>
+      <label class="field">Costo de compra<input name="costo" type="number" step="0.01" min="0.01" value="{{ v.costo }}" required></label>
+      <label class="field">Stock mínimo<input name="stock_minimo" type="number" min="0" value="{{ v.stock_minimo }}" required></label>
+      <label class="field">Stock<input name="stock" type="number" min="0" value="{{ v.stock }}" required></label>
+    </div>
+    <div class="toolbar"><span></span><button type="submit">Guardar cambios</button></div>
+  </form>
+</dialog>
+{% endfor %}
+<script>
+function abrirModalVariante(id){ document.getElementById('variante-modal-'+id)?.showModal(); }
+function abrirModalLoteInventario(){
+  const ids=[...document.querySelectorAll('.fila-seleccionada:checked')].map(c=>c.value);
+  if(!ids.length){ alert('Selecciona al menos una variante.'); return; }
+  const cont=document.getElementById('ids-lote-inventario'); cont.innerHTML='';
+  ids.forEach(id=>{const i=document.createElement('input'); i.type='hidden'; i.name='ids'; i.value=id; cont.appendChild(i);});
+  document.getElementById('lote-inventario-modal').showModal();
+}
+document.getElementById('chk-todas')?.addEventListener('change',e=>document.querySelectorAll('.fila-seleccionada').forEach(c=>c.checked=e.target.checked));
+</script>
 {% endif %}
-{% endblock %}
+{% endblock %

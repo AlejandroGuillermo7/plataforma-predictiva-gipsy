@@ -55,4 +55,10 @@
   </ul>
 </div>
 {% endif %}
+
+<div class="pagination-bar">
+  <div class="kpi-meta">{{ pag_sin_leer.total }} pendientes · {{ pag_leidas.total }} leídas</div>
+  <form method="get" class="inline-form"><input type="hidden" name="siguiente" value="{{ siguiente }}"><label class="field">Filas<select name="por_pagina" class="rows-select" onchange="this.form.submit()">{% for n in (10,25,50,100) %}<option value="{{ n }}" {{ 'selected' if por_pagina==n }}>{{ n }}</option>{% endfor %}</select></label></form>
+  {% if pag_leidas.pages > 1 %}<div class="pagination-actions">{% if pag_leidas.has_prev %}<a href="{{ url_for('views.notificaciones', pagina=pag_leidas.prev_num, por_pagina=por_pagina, siguiente=siguiente) }}">‹</a>{% endif %}<span class="active">{{ pag_leidas.page }}</span>{% if pag_leidas.has_next %}<a href="{{ url_for('views.notificaciones', pagina=pag_leidas.next_num, por_pagina=por_pagina, siguiente=siguiente) }}">›</a>{% endif %}</div>{% endif %}
+</div>
 {% endblock %}

@@ -36,6 +36,12 @@
   </div>
 </div>
 
+<div class="pagination-bar">
+    <div class="kpi-meta">{{ pag_resumen.total }} proveedores en total</div>
+    <form method="get" class="inline-form"><label class="field">Filas<select name="por_pagina" class="rows-select" onchange="this.form.submit()">{% for n in (10,25,50,100) %}<option value="{{ n }}" {{ 'selected' if por_pagina==n }}>{{ n }}</option>{% endfor %}</select></label></form>
+    {% if pag_resumen.pages > 1 %}<div class="pagination-actions">{% if pag_resumen.has_prev %}<a href="{{ url_for('views.pagos', pagina=pag_resumen.prev_num, por_pagina=por_pagina) }}">‹</a>{% endif %}<span class="active">{{ pag_resumen.page }}</span>{% if pag_resumen.has_next %}<a href="{{ url_for('views.pagos', pagina=pag_resumen.next_num, por_pagina=por_pagina) }}">›</a>{% endif %}</div>{% endif %}
+  </div>
+
 <div class="panel-card">
   <div class="panel-head"><h2>Últimos pagos</h2></div>
   <div class="table-wrap">
@@ -51,4 +57,9 @@
     </table>
   </div>
 </div>
+
+<div class="pagination-bar">
+    <div class="kpi-meta">{{ pag_historial.total }} pagos en total</div>
+    {% if pag_historial.pages > 1 %}<div class="pagination-actions">{% if pag_historial.has_prev %}<a href="{{ url_for('views.pagos', pagina=pag_historial.prev_num, por_pagina=por_pagina) }}">‹</a>{% endif %}<span class="active">{{ pag_historial.page }}</span>{% if pag_historial.has_next %}<a href="{{ url_for('views.pagos', pagina=pag_historial.next_num, por_pagina=por_pagina) }}">›</a>{% endif %}</div>{% endif %}
+  </div>
 {% endblock %}

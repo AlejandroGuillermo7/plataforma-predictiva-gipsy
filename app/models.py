@@ -179,6 +179,9 @@ class Compra(db.Model):
     fecha = db.Column(db.Date, nullable=False)  # fecha del pedido
     fecha_recepcion = db.Column(db.Date)
     estado = db.Column(db.String(10), nullable=False, default="Pendiente")
+    subtotal = db.Column(db.Numeric(10, 2), nullable=False, default=0)
+    descuento = db.Column(db.Numeric(10, 2), nullable=False, default=0)
+    tipo_descuento = db.Column(db.String(30), nullable=False, default="Sin descuento")
     total = db.Column(db.Numeric(10, 2), nullable=False)
     id_proveedor = db.Column(db.Integer, db.ForeignKey("proveedor.id_proveedor"), nullable=False)
     id_usuario = db.Column(db.Integer, db.ForeignKey("usuario.id_usuario"), nullable=False)

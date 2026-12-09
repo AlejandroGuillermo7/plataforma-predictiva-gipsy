@@ -91,6 +91,12 @@
       </tbody>
     </table>
   </div>
+
+  <div class="pagination-bar">
+    <div class="kpi-meta">{{ pag_filas.total }} recomendaciones en total</div>
+    <form method="get" class="inline-form"><label class="field">Filas<select name="por_pagina" class="rows-select" onchange="this.form.submit()">{% for n in (10,25,50,100) %}<option value="{{ n }}" {{ 'selected' if por_pagina==n }}>{{ n }}</option>{% endfor %}</select></label></form>
+    {% if pag_filas.pages > 1 %}<div class="pagination-actions">{% if pag_filas.has_prev %}<a href="{{ url_for('views.predicciones', pagina=pag_filas.prev_num, por_pagina=por_pagina) }}">‹</a>{% endif %}<span class="active">{{ pag_filas.page }}</span>{% if pag_filas.has_next %}<a href="{{ url_for('views.predicciones', pagina=pag_filas.next_num, por_pagina=por_pagina) }}">›</a>{% endif %}</div>{% endif %}
+  </div>
 </div>
 {% endif %}
 
@@ -119,6 +125,11 @@
         {% endfor %}
       </tbody>
     </table>
+  </div>
+
+  <div class="pagination-bar">
+    <div class="kpi-meta">{{ pag_rezagadas.total }} prendas en baja rotación</div>
+    {% if pag_rezagadas.pages > 1 %}<div class="pagination-actions">{% if pag_rezagadas.has_prev %}<a href="{{ url_for('views.predicciones', pagina=pag_rezagadas.prev_num, por_pagina=por_pagina) }}">‹</a>{% endif %}<span class="active">{{ pag_rezagadas.page }}</span>{% if pag_rezagadas.has_next %}<a href="{{ url_for('views.predicciones', pagina=pag_rezagadas.next_num, por_pagina=por_pagina) }}">›</a>{% endif %}</div>{% endif %}
   </div>
   {% else %}
     <div class="empty-state">Todas las prendas con existencias se han vendido recientemente.</div>

@@ -40,12 +40,31 @@ def create_app(config: dict | None = None) -> Flask:
         # MySQL cierra conexiones inactivas; se revisan antes de usarlas
         app.config.setdefault("SQLALCHEMY_ENGINE_OPTIONS", {"pool_pre_ping": True, "pool_recycle": 280})
 
+    from . import models  # noqa: F401  (registra las tablas)
+
     db.init_app(app)
+    with app.app_context():
+        db.create_all()
+        if app.config["SQLALCHEMY_DATABASE_URI"].startswith("sqlite"):
+            try:
+                columnas = {fila[1] for fila in db.session.execute(db.text("PRAGMA table_info(compra)")).fetchall()}
+                nuevas = {
+                    "subtotal": "NUMERIC(10, 2) NOT NULL DEFAULT 0",
+                    "descuento": "NUMERIC(10, 2) NOT NULL DEFAULT 0",
+                    "tipo_descuento": "VARCHAR(30) NOT NULL DEFAULT 'Sin descuento'",
+                }
+                for nombre, definicion in nuevas.items():
+                    if nombre not in columnas:
+                        db.session.execute(db.text(f"ALTER TABLE compra ADD COLUMN {nombre} {definicion}"))
+                db.session.execute(db.text("UPDATE compra SET subtotal = total WHERE subtotal = 0 AND total IS NOT NULL"))
+                db.session.commit()
+            except Exception:
+                db.session.rollback()
+
     login_manager.init_app(app)
     login_manager.login_view = "auth.login"
     login_manager.login_message = "Inicia sesión para continuar."
 
-    from . import models  # noqa: F401  (registra las tablas)
     from .auth import bp as auth_bp
     from .views import bp as views_bp
 
