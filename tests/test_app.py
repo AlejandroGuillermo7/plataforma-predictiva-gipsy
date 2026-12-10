@@ -104,10 +104,21 @@ def test_pago_parcial_y_cierre_del_lote(cliente):
     cliente.post(f"/lotes/{lote.id_compra}/recibir")
     cliente.post(f"/lotes/{lote.id_compra}/pagar", data={"monto": "150", "metodo": "Efectivo"})
     assert lote.estado == "Recibido" and float(lote.saldo) == 250
-    cliente.post(f"/lotes/{lote.id_compra}/pagar", data={"monto": "300", "metodo": "Efectivo"})
-    assert float(lote.saldo) == 250  # no se acepta pagar de más
+    cliente.post(f"/lotes/{lote.id_compra}/pagar", data={"monto": "300", "metodo": "Transferencia"})
+    assert float(lote.saldo) == 250  # con transferencia no se acepta pagar de más
     cliente.post(f"/lotes/{lote.id_compra}/pagar", data={"monto": "250", "metodo": "Transferencia"})
     assert lote.estado == "Pagado" and float(lote.pagado) == 400
+
+
+def test_pago_en_efectivo_con_cambio(cliente):
+    entrar(cliente, "gerente", "gerente123")
+    v = Variante.query.first()
+    lote = _crear_lote(cliente, v, 4, "100")  # total 400
+    cliente.post(f"/lotes/{lote.id_compra}/recibir")
+    cliente.post(f"/lotes/{lote.id_compra}/pagar", data={"monto": "500", "metodo": "Efectivo"})
+    pago = lote.pagos[0]
+    assert lote.estado == "Pagado" and float(lote.pagado) == 400
+    assert float(pago.recibido) == 500 and float(pago.cambio) == 100
 
 
 def test_no_se_paga_lote_sin_recibir(cliente):

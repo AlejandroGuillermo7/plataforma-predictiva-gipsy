@@ -786,6 +786,23 @@ button.soft {
   .dialog::backdrop {
     display: none;
   }
+  /* Si hay un ticket abierto, solo se imprime el ticket (no la página de fondo) */
+  body:has(dialog[open]) * {
+    visibility: hidden;
+  }
+  body:has(dialog[open]) dialog[open],
+  body:has(dialog[open]) dialog[open] * {
+    visibility: visible;
+  }
+  body:has(dialog[open]) dialog[open] {
+    position: absolute !important;
+    inset: 0 auto auto 0 !important;
+    margin: 0 !important;
+    max-width: none !important;
+    border: none !important;
+  }
+  dialog[open] .table-wrap { overflow: visible !important; }
+  dialog[open] .data-table { min-width: 0 !important; }
 }
 
 @media (max-width: 980px) {

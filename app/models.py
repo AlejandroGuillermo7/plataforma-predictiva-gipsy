@@ -225,6 +225,8 @@ class PagoProveedor(db.Model):
     monto = db.Column(db.Numeric(10, 2), nullable=False)
     metodo = db.Column(db.String(20), nullable=False)  # Efectivo / Transferencia / Tarjeta
     referencia = db.Column(db.String(60))  # folio de transferencia o recibo
+    recibido = db.Column(db.Numeric(10, 2))  # efectivo entregado al proveedor (puede ser mayor al monto)
+    cambio = db.Column(db.Numeric(10, 2), nullable=False, default=0)  # lo que el proveedor regresa
     id_usuario = db.Column(db.Integer, db.ForeignKey("usuario.id_usuario"), nullable=False)
     compra = db.relationship("Compra", back_populates="pagos")
     usuario = db.relationship("Usuario")

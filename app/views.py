@@ -810,22 +810,39 @@ def cancelar_lote(id_compra):
 @bp.route("/lotes/<int:id_compra>/pagar", methods=["POST"])
 @requiere_rol("Gerente")
 def pagar_lote(id_compra):
-    """Registra un pago al proveedor. Si cubre el saldo, el lote se cierra como Pagado."""
+    """Registra un pago al proveedor. Si cubre el saldo, el lote se cierra como Pagado.
+
+    En efectivo se puede entregar más que el saldo: se aplica solo el saldo y la
+    diferencia se registra como cambio que regresa el proveedor. Con transferencia
+    o tarjeta el pago debe ser exacto (no mayor al saldo).
+    """
     lote = db.get_or_404(Compra, id_compra)
     f = request.form
+    metodo = f.get("metodo", "Efectivo")
     try:
-        monto = Decimal(f["monto"])
+        entregado = Decimal(f["monto"]).quantize(Decimal("0.01"))
         fecha = date.fromisoformat(f.get("fecha") or date.today().isoformat())
     except (KeyError, ValueError, ArithmeticError):
-        monto, fecha = Decimal(0), date.today()
+        entregado, fecha = Decimal(0), date.today()
+    saldo = lote.saldo
     if lote.estado != "Recibido":
         flash("Primero recibe el lote; un lote pagado o cancelado ya no admite pagos.", "error")
-    elif monto <= 0 or monto > lote.saldo:
-        flash(f"El monto debe ser mayor a 0 y no mayor al saldo (${lote.saldo:,.2f}).", "error")
+    elif entregado <= 0:
+        flash("El monto debe ser mayor a 0.", "error")
+    elif entregado > saldo and metodo != "Efectivo":
+        flash(f"Con {metodo.lower()} el pago no puede ser mayor al saldo (${saldo:,.2f}). "
+              "Solo en efectivo se puede entregar más y recibir cambio.", "error")
     else:
-        lote.pagos.append(PagoProveedor(fecha=fecha, monto=monto, metodo=f.get("metodo", "Efectivo"),
+        monto = min(entregado, saldo)        # lo que realmente se abona al lote
+        cambio = entregado - monto            # lo que el proveedor regresa
+        lote.pagos.append(PagoProveedor(fecha=fecha, monto=monto, metodo=metodo,
+                                        recibido=entregado if metodo == "Efectivo" else None,
+                                        cambio=cambio,
                                         referencia=f.get("referencia", "").strip() or None,
                                         id_usuario=current_user.id_usuario))
+        if cambio > 0:
+            flash(f"Entregaste ${entregado:,.2f} en efectivo: se aplicaron ${monto:,.2f} "
+                  f"y el proveedor te regresa ${cambio:,.2f} de cambio.", "ok")
         if lote.saldo <= 0:
             lote.estado = "Pagado"
             avisos.notificar(("Gerente",), avisos.PAGO,

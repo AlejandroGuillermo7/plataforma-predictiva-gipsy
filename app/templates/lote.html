@@ -240,7 +240,7 @@
   <div class="panel-head"><h2>Pagos al proveedor</h2></div>
   {% if lote.estado == 'Recibido' %}
   <form method="post" action="{{ url_for('views.pagar_lote', id_compra=lote.id_compra) }}" class="inline-form" style="margin-bottom:18px">
-    <label class="field">Monto<input name="monto" type="number" step="0.01" min="0.01" max="{{ lote.saldo }}" value="{{ lote.saldo }}" required></label>
+    <label class="field"><span id="etq-monto">Efectivo entregado</span><input name="monto" id="pago-monto" type="number" step="0.01" min="0.01" value="{{ lote.saldo }}" required></label>
     <label class="field">Fecha<input name="fecha" type="date" value="{{ hoy.isoformat() }}"></label>
     <label class="field">Método
       <select name="metodo"><option>Efectivo</option><option>Transferencia</option><option>Tarjeta</option></select>
@@ -248,17 +248,44 @@
     <label class="field">Referencia<input name="referencia" placeholder="Folio o recibo"></label>
     <button type="submit">Registrar pago</button>
   </form>
+  <p class="kpi-meta" id="pago-cambio" style="margin:-8px 0 16px">Saldo a pagar: {{ lote.saldo | dinero }}.</p>
+  <script>
+  (function () {
+    const saldo = {{ lote.saldo | float }};
+    const monto = document.getElementById('pago-monto');
+    const metodo = monto.form.querySelector('select[name=metodo]');
+    const aviso = document.getElementById('pago-cambio');
+    const etiqueta = document.getElementById('etq-monto');
+    const pesos = n => '$' + n.toLocaleString('es-MX', {minimumFractionDigits: 2, maximumFractionDigits: 2});
+    function actualizar() {
+      const v = parseFloat(monto.value) || 0;
+      const efectivo = metodo.value === 'Efectivo';
+      etiqueta.textContent = efectivo ? 'Efectivo entregado' : 'Monto';
+      if (efectivo) { monto.removeAttribute('max'); } else { monto.max = saldo.toFixed(2); }
+      if (efectivo && v > saldo) {
+        aviso.textContent = 'Se abonan ' + pesos(saldo) + ' y el proveedor regresa ' + pesos(v - saldo) + ' de cambio.';
+      } else if (v < saldo) {
+        aviso.textContent = 'Pago parcial: quedará un saldo de ' + pesos(saldo - v) + '.';
+      } else {
+        aviso.textContent = 'Este pago liquida el lote.';
+      }
+    }
+    monto.addEventListener('input', actualizar);
+    metodo.addEventListener('change', actualizar);
+    actualizar();
+  })();
+  </script>
   {% endif %}
   <div class="table-wrap">
     <table class="data-table">
-      <thead><tr><th>Fecha</th><th>Método</th><th>Referencia</th><th>Registró</th><th class="cell-right">Monto</th></tr></thead>
+      <thead><tr><th>Fecha</th><th>Método</th><th>Referencia</th><th>Registró</th><th class="cell-right">Entregado</th><th class="cell-right">Cambio</th><th class="cell-right">Monto aplicado</th></tr></thead>
       <tbody>
         {% for p in lote.pagos %}
-        <tr><td>{{ p.fecha.strftime('%d/%m/%Y') }}</td><td>{{ p.metodo }}</td><td>{{ p.referencia or '' }}</td><td>{{ p.usuario.nombre }}</td><td class="cell-right">{{ p.monto | dinero }}</td></tr>
+        <tr><td>{{ p.fecha.strftime('%d/%m/%Y') }}</td><td>{{ p.metodo }}</td><td>{{ p.referencia or '' }}</td><td>{{ p.usuario.nombre }}</td><td class="cell-right">{{ (p.recibido or p.monto) | dinero }}</td><td class="cell-right">{{ p.cambio | dinero if p.cambio else '—' }}</td><td class="cell-right">{{ p.monto | dinero }}</td></tr>
         {% else %}
-        <tr><td colspan="5" class="empty-state">{% if lote.estado == 'Pendiente' %}Los pagos se registran cuando llega la mercancía.{% else %}Sin pagos registrados.{% endif %}</td></tr>
+        <tr><td colspan="7" class="empty-state">{% if lote.estado == 'Pendiente' %}Los pagos se registran cuando llega la mercancía.{% else %}Sin pagos registrados.{% endif %}</td></tr>
         {% endfor %}
-        {% if lote.pagos %}<tr><td colspan="4"><strong>Total pagado</strong></td><td class="cell-right"><strong>{{ lote.pagado | dinero }}</strong></td></tr>{% endif %}
+        {% if lote.pagos %}<tr><td colspan="6"><strong>Total pagado</strong></td><td class="cell-right"><strong>{{ lote.pagado | dinero }}</strong></td></tr>{% endif %}
       </tbody>
     </table>
   </div>
@@ -291,6 +318,9 @@
       <div class="summary-chip"><span>Pagado</span><strong>{{ lote.pagado | dinero }}</strong></div>
     </div>
     <div class="ticket-total"><span>Total del lote</span><strong>{{ lote.total | dinero }}</strong></div>
+    {% if lote.pagos %}
+    <div class="table-wrap"><table class="data-table"><thead><tr><th>Pago</th><th>Fecha</th><th>Método</th><th>Entregado</th><th>Cambio</th><th>Aplicado</th></tr></thead><tbody>{% for p in lote.pagos %}<tr><td>{{ loop.index }}</td><td>{{ p.fecha.strftime('%d/%m/%Y') }}</td><td>{{ p.metodo }}</td><td>{{ (p.recibido or p.monto) | dinero }}</td><td>{{ p.cambio | dinero if p.cambio else '—' }}</td><td>{{ p.monto | dinero }}</td></tr>{% endfor %}</tbody></table></div>
+    {% endif %}
     <div class="toolbar no-print"><span class="kpi-meta">Saldo: {{ lote.saldo | dinero }}</span><button type="button" onclick="window.print()">Imprimir ticket</button></div>
   </div>
 </dialog>
